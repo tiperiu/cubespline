@@ -20,6 +20,8 @@ cubespline/
     grid/           grids of cubes: models, meshing, targets, optimizer, examples script (positions only)
     grid_normals/   the grid fit with normals (the method of 2026-11-22), kept apart from grid/
     explorer/       runs both grid methods on every target and builds the fit explorer page
+    compress/       grid fits as short videos; the triangle-mesh baseline
+    geomscrabble3d/ GeomScrabble3D: a grid surface built one cube at a time by a small transformer
     visualization/  the viewers
     tests/          tests
   examples/
@@ -56,9 +58,12 @@ cubespline/
 | `code/compress/viewer_page.py`, `viewer.html` | one HTML file (opens from disk) to compare each fit with its decoded versions in 3D, with sizes |
 | `code/compress/mesh_baseline.py` | the scan simplified and stored with Draco, against the grids coded as video, all measured against the scan |
 | `code/compress/compare_page.py`, `compare.html` | a page (opens from disk) to compare any two of them: numbers, chart and the two surfaces, all computed in Python |
+| `code/geomscrabble3d/board.py` | the GeomScrabble3D board: which cube comes next, which corners are known, when the surface is closed; a grid as a sequence of moves and back |
+| `code/geomscrabble3d/tokens.py`, `model.py`, `play.py`, `train.py` | GeomScrabble3D: values as 256 levels and tokens, the transformer (3D rotary attention), the model playing the game, training |
+| `code/geomscrabble3d/shapes.py`, `data.py`, `evaluate.py` | GeomScrabble3D: random shapes (rotated, shifted), datasets of their games, measuring a model (bits, completion, samples) |
 | `code/visualization/viewer.py` | Polyscope viewer for one cube: cube, corner values, mesh, sliders for the values / depth / level; `--load fit.json` |
 | `code/visualization/grid_viewer.py` | Polyscope viewer for grids: examples, fits, cells, displacements; fit from the window |
-| `code/tests/test_*.py` | tests: `test_cubespline`, `test_optimize`, `test_classify`, `test_box` (one cube), `test_grid` (grids), `test_grid_normals` (the method with normals), `test_compress` (grids as video) |
+| `code/tests/test_*.py` | tests: `test_cubespline`, `test_optimize`, `test_classify`, `test_box` (one cube), `test_grid` (grids), `test_grid_normals` (the method with normals), `test_compress` (grids as video), `test_geomscrabble3d` (the board), `test_geomscrabble3d_model` (tokens and model), `test_geomscrabble3d_data` (shapes and datasets) |
 
 **Running.** Run every script from anywhere, e.g. `python code/optimization/optimize.py`
 from the project folder: each script puts `code/` on the Python path itself, and
@@ -1021,3 +1026,158 @@ the smallest mesh at the same distance (bytes):
 * The meshes are simplified from the whole scan (35 000 and 173 000 vertices), the grids
   were fitted to 2 500–40 000 points, so this compares storage at equal accuracy, not
   reconstruction from a cloud; and only 32³ grids.
+
+## GeomScrabble3D (`code/geomscrabble3d`)
+
+A small transformer is to build a grid surface one cube at a time, like tiles in
+Scrabble: each new cube must agree with the corners of the cubes already placed. Step 1
+is the board, `board.py`: the rules of the game, no learning. Scalar grids, any n³ (the
+first model will use 8³).
+
+**The rules.**
+* A cube is a cell with its 8 corner values. A corner shared with a placed cube is
+  *known* (copied, never chosen again); the others are *free*. With the border rule (the
+  default) a free corner on the border of the box is *outside*: free, but ≥ 0, so the
+  surface closes inside the box.
+* Only cubes with surface are placed (corners of both signs). A face of a placed cube
+  whose 4 corners have both signs is *open*: the surface crosses it, so the cube behind it
+  must be placed. The move enters that cube through the open face, so the face's 4
+  corners are known and the free ones are on the far face (fewer when other placed
+  cubes fixed some).
+* Moves take the oldest open face first (breadth-first; a cube's faces in the order
+  −x, +x, −y, +y, −z, +z). When no open face is left the piece is closed, watertight
+  inside the box; a start begins the next piece.
+* The order depends only on the starts and the values placed, so a game replays from its
+  values (`Game.replay`): the training sequences and generation follow the same rules.
+
+`walk(G)` plays the game with a grid's own values. Every cube with surface is reached (a
+crossed grid edge joins the 4 cubes around it through open faces), and the grid rebuilt
+from the placed cubes (`Game.grid_values`: every other vertex takes the side of the
+vertices it shares a cell with) gives the same mesh as the original. `Game.to_arrays` is
+the sequence: per move the cell, the parent move and direction, the state of the 8
+corners and their values.
+
+```bash
+python code/geomscrabble3d/board.py data/explorer/fits/positions/*:8:scalar:chamfer.json
+python -m pytest code/tests/test_geomscrabble3d.py -q     # 20 tests, about 2 s
+```
+
+On 84 scalar chamfer fits of the fit explorer (8³ and 16³ positions only, 8³ with
+normals) every walk reached all cubes with surface and rebuilt the same mesh. The scans
+reach the box and are walked without the border rule (4–96 open faces on the box); three
+8³ scan fits with normals have a second piece. A shape is 24–224 cubes at 8³ (median 85)
+and 94–903 at 16³ (median 360). Free corners per cube, 8³ positions-only fits:
+
+| free corners | 0 | 1 | 2 | 3 | 4 | 8 (a start) |
+|---|---|---|---|---|---|---|
+| cubes | 3 % | 32 % | 42 % | 5 % | 17 % | 1 % |
+
+About 2 values per cube: 1.9–2.0 on the scans and the large sphere, up to 2.6 on the smallest shapes.
+
+### The model (`tokens.py`, `model.py`, `play.py`, `train.py`)
+
+**Values.** G is divided by the median |∇G| per cell over the cells with surface, so it
+is about a distance in cells (the fits' own G is 2–3× steeper; the surface does not
+change), then each value becomes one of 256 levels over ±3 cells (step 0.023): 128 below
+0 and 128 at or above, so a level never changes a sign. The grid is quantized before the
+game is played, so the moves are those of the original grid.
+
+**Tokens.** Per move two tokens: a *move* token (the cube about to be placed: its known
+values, the state of each corner, the direction it came from) and a *cube* token (the
+placed cube's 8 values). A token's 512-vector comes from its numbers only (a small MLP
+per kind).
+
+**Transformer.** Decoder-only, 8 layers, 8 heads, d = 512 (26 M parameters), float32.
+Position enters only in attention, as 3D rotary encoding: in each head of 64 dimensions,
+3 × 10 pairs are rotated by the cell index along x, y and z (1 to 0.05 radians per
+cell), so the score between two tokens depends on their offset, not on where they are
+(tested: shifting every cell gives the same predictions). Causal: a move sees the cubes
+placed before it, not its own. At a move token the free values are predicted one after
+another in corner order, each from the move's vector plus the values known so far, as a
+distribution over the 256 levels; a corner that must be outside gets only the levels ≥ 0.
+
+**Playing** (`play.py`): the board's game with the model as the player (the most likely
+level, or sampled with a temperature); the game decides where the next cube goes and
+when the surface is closed. `compare` checks a played game against a target: the same
+moves and levels, and the distance between the surfaces in cells.
+
+```bash
+python code/geomscrabble3d/train.py --fit data/explorer/fits/positions/torus_medium:function:8:scalar:chamfer.json \
+    --out data/geomscrabble3d/runs/one_torus      # model.pt, log.txt, result.json, a picture
+python -m pytest code/tests/test_geomscrabble3d_model.py -q    # 8 tests, about 2 s (tiny models, CPU)
+```
+
+Options: `--symmetries` (each game one of the 48 rotations / reflections), `--random-starts`,
+`--steps`, `--batch`, `--lr`, `--d`, `--layers`, `--heads`, `--device` (default: the Mac GPU,
+MPS). Training stops when every free value is the most likely level at 3 evaluations in a
+row.
+
+**One shape (step 2).** Trained on one 8³ scalar fit, then played from the same start
+cube; the model chooses every value, the start cube's 8 included (Mac M1 Max, MPS):
+
+| shape | cubes | free values | steps to 100 % | time | played | surface to the original |
+|---|---|---|---|---|---|---|
+| torus_medium | 86 | 183 | 200 | 8 s | identical: all moves and levels | 0.0025 cells RMS (the levels alone: 0.0025) |
+| bunny_10000 (scan) | 196 | 383 | 200 | 9 s | identical | 0.0061 cells RMS (0.0061) |
+
+So the whole path works: tokens, the 3D rotary attention, the corner-by-corner head and
+the game; the only error left is the 256 levels. Their largest effect is 0.14 cells on
+the bunny, where both ends of an edge are within a step of 0: levels finer near 0 would
+help. One model on several shapes needs something to choose between them (the start cube
+alone cannot): conditioning or sampling, with the many shapes of step 3.
+
+### Many shapes, rotated and moved (`shapes.py`, `data.py`, `evaluate.py`)
+
+**The shapes.** 1–3 primitives (sphere, ellipsoid, box with rounded edges, torus,
+capsule, cylinder) with random sizes, turned and placed near the first one, combined by
+union, smooth union, difference or intersection. G is the signed distance (exact for
+the primitives, a bound for the combinations), so no fit is needed. Then the whole shape
+is turned by a uniform random rotation (any angle: the grid has fixed axes, so every
+rotation gives other values), scaled to a largest half-extent of 0.3–0.8 of the box,
+centred and moved by a random shift of up to 1 cell per axis (any fraction of a cell: a
+whole-cell shift only changes how near the border is, since the model sees offsets, not
+places; a fraction of a cell changes every value). A shape is kept if it stays inside the
+box, is one piece (game and mesh) and has at least 2n cubes with surface. Shape i of a
+dataset comes from the random generator seeded with (seed, i), so it can be made again.
+
+```bash
+python code/geomscrabble3d/data.py --shapes 100000 --seed 0 --out data/geomscrabble3d/datasets/train8.npz   # 5 min, 8 cores
+python code/geomscrabble3d/data.py --shapes 2000 --seed 1 --out data/geomscrabble3d/datasets/val8.npz
+python code/geomscrabble3d/train.py --data data/geomscrabble3d/datasets/train8.npz \
+    --val data/geomscrabble3d/datasets/val8.npz --out data/geomscrabble3d/runs/shapes8 --batch 64 --steps 10000
+python code/geomscrabble3d/evaluate.py data/geomscrabble3d/runs/shapes8 --val data/geomscrabble3d/datasets/val8.npz
+python -m pytest code/tests/test_geomscrabble3d_data.py -q     # 6 tests, about 4 s
+```
+
+At 8³ the 100 000 training shapes are 7.3 M moves (16–263 per shape, median 66) and
+15.5 M free values; the file is 59 MB. Training takes batches of 64 games of similar
+length (little padding) at about 9 000 moves/s on the M1 Max (13 min per pass over the
+data), keeps the checkpoint with the lowest validation loss, then runs `evaluate.py`:
+
+* **bits**: teacher-forced cross-entropy on all 2 000 validation shapes, in bits per free
+  value and per shape, against the levels' frequencies alone (no context) and 8 bits;
+  with an arithmetic coder this is the size the model would code a shape in.
+* **completion**: the first half of a validation game is placed as recorded, the model
+  plays the rest (the most likely level): is the surface closed, the same as the target,
+  how far from it (cells).
+* **samples**: the model plays from a validation game's start cube alone, sampling at
+  temperature 1: closed, consistent, one piece, watertight; a picture of 12.
+
+**Results at 8³** (10 000 steps of 64 games, 96 min on the M1 Max; `data/geomscrabble3d/runs/shapes8`,
+pictures `samples.png` and `completions.png` there):
+
+| measure | result |
+|---|---|
+| bits per free value, 2 000 validation shapes | **3.00** (the levels' frequencies alone 6.82, raw 8) |
+| bits per shape | 472, for 157 free values (59 bytes) |
+| sign of a free value right | 97.7 % |
+| most likely level exactly right | 33 %; 2.4 levels off on average (0.06 cells) |
+| completion, first half given (32 shapes) | closed 100 %; surface to the target median 0.055 cells (mean 0.11); a torus's hole is completed |
+| samples from a start cube, temperature 1 (32) | closed 100 %, watertight 100 %, one piece 94 %, median 36 cubes |
+
+The validation loss was still falling at the last step (3.04 → 3.01 bits over the last
+1 000 steps), with no overfitting: longer training should give more. The samples are
+smaller and simpler than the training shapes (median 36 cubes against 66; blobs, no
+holes among the 12 drawn): nothing asks a sample for a size, and closing the surface is
+always a legal move. Next: longer training; conditioning (a size, a coarse shape or a
+point cloud); 16³; warp grids with |D| ≤ 0.5 cell.
