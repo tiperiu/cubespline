@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grids against Meshes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Template for code/compress/compare_page.py, which computes everything and fills in the data.
+   The page only shows it: two choices (A, B), their numbers, size against distance to the
+   scan, the two surfaces, and the per-fit summary. */
+:root {
+  --bg: #f4f6f8; --surface: #fcfcfd; --ink: #0f1217; --ink-2: #4a505a; --muted: #7f8692;
+  --grid: #e2e5ea; --axis: #c3c8d0; --sel: #e6eefa; --hover: #eef1f5; --focus: #2a78d6;
+  --c-mesh: #2a78d6; --c-scalar: #eb6834; --c-warp: #1baf7a; --c-gridmesh: #7f8692;
+  --mesh: #a9b3c1; --inside: #c8a27c; --critical: #d03b3b;
+  --bad-text: #b42318;
+  --border: rgba(15, 18, 23, 0.10);
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1013; --surface: #16181c; --ink: #eef0f3; --ink-2: #c0c5cd; --muted: #8a909a;
+    --grid: #262a30; --axis: #3a3f47; --sel: #1d2a3c; --hover: #1e2126; --focus: #3987e5;
+    --c-mesh: #3987e5; --c-scalar: #d95926; --c-warp: #199e70; --c-gridmesh: #8a909a;
+    --mesh: #8792a2; --inside: #a3825f; --critical: #e05252;
+    --bad-text: #f08a8a;
+    --border: rgba(255, 255, 255, 0.10); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1013; --surface: #16181c; --ink: #eef0f3; --ink-2: #c0c5cd; --muted: #8a909a;
+  --grid: #262a30; --axis: #3a3f47; --sel: #1d2a3c; --hover: #1e2126; --focus: #3987e5;
+  --c-mesh: #3987e5; --c-scalar: #d95926; --c-warp: #199e70; --c-gridmesh: #8a909a;
+  --mesh: #8792a2; --inside: #a3825f; --critical: #e05252;
+  --bad-text: #f08a8a;
+  --border: rgba(255, 255, 255, 0.10); color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 24px 40px;
+}
+.wrap { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+h1, h2 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 1.75rem; }
+h2 { font-size: 1.15rem; }
+p { margin: 0; }
+.lede { color: var(--ink-2); max-width: 86ch; margin-top: 6px; }
+code { font-family: var(--font-mono); font-size: 0.92em; }
+.eyebrow { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; min-width: 0; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 14px; }
+.hint { color: var(--muted); font-size: 0.82rem; }
+.sub { color: var(--muted); font-size: 0.8rem; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: flex-end; }
+.ctl { display: flex; flex-direction: column; gap: 5px; min-width: 0; max-width: 100%; }
+.ctl > span { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--axis); border-radius: 7px; overflow: hidden; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--ink-2); padding: 5px 10px; cursor: pointer; border-right: 1px solid var(--axis); }
+.seg button:last-child { border-right: 0; }
+.seg button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--hover); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.seg button:disabled { color: var(--axis); cursor: not-allowed; }
+select { font: inherit; font-size: 0.84rem; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 7px; padding: 5px 8px; max-width: 100%; }
+.seg button:focus-visible, .btn:focus-visible, .pt:focus-visible, tr.run:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn { font: inherit; font-size: 0.82rem; border: 1px solid var(--axis); background: transparent; color: var(--ink-2); padding: 4px 10px; border-radius: 7px; cursor: pointer; }
+.btn:hover { background: var(--hover); }
+
+.setup { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 16px; align-items: start; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--grid); }
+.setup .side { font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; padding-top: 18px; min-width: 28px; }
+.setup .row { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-end; min-width: 0; }
+.setup .row + .side, .setup .row + .side + .row { border-top: 1px dashed var(--grid); padding-top: 12px; }
+.setup .row + .side { padding-top: 30px; }
+@media (max-width: 560px) { .setup { grid-template-columns: minmax(0, 1fr); } .setup .side, .setup .row + .side { padding-top: 12px; } .setup .row + .side + .row { border-top: 0; padding-top: 0; } }
+.note { color: var(--ink-2); font-size: 0.82rem; padding-bottom: 6px; }
+.names { margin-top: 14px; font-size: 0.86rem; display: flex; flex-direction: column; gap: 4px; }
+.names div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.names b { font-family: var(--font-display); }
+.ratio { margin-top: 6px; color: var(--ink-2); font-size: 0.86rem; }
+.ratio b { color: var(--ink); }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+
+.tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+@media (max-width: 1180px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tile { border: 1px solid var(--grid); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.tile .k { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.tile .lr { display: flex; align-items: baseline; gap: 6px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.tile .lr .side { font-size: 0.72rem; font-weight: 600; color: var(--muted); width: 1.2em; flex: none; }
+.tile .lr b { font-family: var(--font-display); font-size: 1.15rem; font-weight: 600; }
+.tile .lr small { font-size: 0.76rem; color: var(--ink-2); }
+.tile .lr.warn b { color: var(--bad-text); }
+.tile .s { color: var(--ink-2); font-size: 0.76rem; margin-top: 4px; }
+
+.main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 20px; align-items: start; }
+@media (max-width: 1080px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.sticky { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); }
+@media (max-width: 1080px) { .sticky { position: static; } }
+#chart svg { display: block; width: 100%; overflow: visible; }
+#chart text { font-family: var(--font-body); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--ink-2); margin-bottom: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend .line { width: 18px; height: 0; border-top: 2px solid; display: inline-block; }
+.legend .dashed { border-top-style: dashed; }
+.legend .diamond { width: 9px; height: 9px; border: 2px solid var(--ink-2); transform: rotate(45deg); display: inline-block; }
+.legend .hollow { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: 0.4; display: inline-block; }
+
+.viewer-box { position: relative; border-radius: 8px; overflow: hidden; border: 1px solid var(--grid); background: var(--surface); touch-action: none; }
+#gl { display: block; width: 100%; }
+.pane-label { position: absolute; padding: 8px 10px; font-size: 0.8rem; pointer-events: none; max-width: 48%; }
+.pane-label .t { font-weight: 600; color: var(--ink); }
+.pane-label .s { color: var(--ink-2); font-family: var(--font-mono); font-size: 0.72rem; margin-top: 2px; }
+.pane-label .warn { color: var(--bad-text); font-size: 0.76rem; font-weight: 500; }
+.viewer-bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-top: 10px; }
+.viewer-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.78rem; color: var(--ink-2); align-items: center; margin-top: 10px; }
+.viewer-legend i { width: 12px; height: 8px; display: inline-block; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.rampbar { display: inline-flex; height: 9px; width: 120px; border-radius: 3px; overflow: hidden; vertical-align: middle; margin: 0 6px; }
+.rampbar span { flex: 1; }
+.loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 0.85rem; pointer-events: none; background: color-mix(in srgb, var(--surface) 55%, transparent); text-align: center; padding: 20px; }
+.distnote { color: var(--ink-2); font-size: 0.78rem; margin-top: 8px; }
+
+.tablewrap { overflow: auto; border: 1px solid var(--grid); border-radius: 8px; }
+table { border-collapse: separate; border-spacing: 0; font-size: 0.78rem; width: 100%; }
+th, td { padding: 6px 10px; text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+thead th { position: sticky; top: 0; font-weight: 600; color: var(--ink-2); background: var(--surface); border-bottom: 1px solid var(--grid); z-index: 1; }
+td { font-family: var(--font-mono); font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--grid); }
+td:first-child { font-family: var(--font-body); }
+td.l { text-align: left; font-family: var(--font-body); }
+tr.run { cursor: pointer; }
+tr.run:hover td { background: var(--hover); }
+tr.run.on td { background: var(--sel); }
+
+#tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14); border-radius: 8px; padding: 9px 11px; font-size: 0.78rem; max-width: 360px; }
+#tip .h { font-weight: 600; margin-bottom: 5px; display: flex; align-items: center; gap: 6px; }
+#tip table { font-size: 0.76rem; width: auto; }
+#tip td { text-align: left; padding: 1px 10px 1px 0; border: 0; font-family: var(--font-body); }
+#tip td:first-child { color: var(--ink-2); }
+footer { color: var(--muted); font-size: 0.8rem; max-width: 110ch; display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 560px) { h1 { font-size: 1.4rem; } .panel { padding: 14px; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">cubespline · grids against triangle meshes</div>
+    <h1>Grids against Meshes</h1>
+    <p class="lede">The same shape stored two ways: a 32³ grid fitted to a point cloud and coded as video (the surface is
+      rebuilt by marching cubes), or the scan simplified to fewer triangles and compressed with Draco. Pick two, A and B,
+      and compare how many bytes they take and how far their surface is from the scan. Everything here was computed in
+      Python; the page only shows it.</p>
+  </header>
+
+  <section class="panel" aria-labelledby="h-pick">
+    <div class="panel-head">
+      <h2 id="h-pick">Shape, and the two versions to compare</h2>
+      <span class="hint">Distances are in cells of the 32³ grid. Click points in the chart or rows in the summary to pick too.</span>
+    </div>
+    <div class="controls">
+      <div class="ctl"><span>Shape</span><div class="seg" id="c-shape"></div></div>
+    </div>
+    <div class="setup">
+      <div class="side">A</div><div class="row" id="setupA"></div>
+      <div class="side">B</div><div class="row" id="setupB"></div>
+    </div>
+    <div class="names" id="names"></div>
+    <div class="ratio" id="ratio"></div>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <div class="main">
+    <section class="panel" aria-labelledby="h-chart">
+      <div class="panel-head">
+        <h2 id="h-chart">Size against distance to the scan</h2>
+        <span class="hint">Click a point for B, shift-click for A.</span>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div id="chart"></div>
+    </section>
+
+    <section class="panel sticky" aria-labelledby="h-view">
+      <div class="panel-head">
+        <h2 id="h-view">The two surfaces</h2>
+        <span class="hint">Drag to turn, scroll or pinch to zoom.</span>
+      </div>
+      <div class="viewer-box" id="vbox">
+        <canvas id="gl" aria-label="3D view: surface A and surface B"></canvas>
+        <div class="pane-label" id="labA"></div>
+        <div class="pane-label" id="labB"></div>
+        <div class="loading" id="loading">Loading…</div>
+      </div>
+      <div class="viewer-bar">
+        <div class="ctl"><span>Colour</span><div class="seg" id="c-color"></div></div>
+        <div class="ctl" id="cap-ctl"><span>Colour scale up to</span><div class="seg" id="c-cap"></div></div>
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap">
+          <button class="btn" id="swapBtn" type="button">Swap A and B</button>
+          <button class="btn" id="resetView" type="button">Reset view</button>
+        </div>
+      </div>
+      <div class="viewer-legend" id="vlegend"></div>
+      <div class="distnote" id="distnote"></div>
+    </section>
+  </div>
+
+  <section class="panel" aria-labelledby="h-sum">
+    <div class="panel-head">
+      <h2 id="h-sum">Each grid fit: smallest video and smallest mesh at its accuracy</h2>
+      <span class="hint">Click a row to show the two as A and B.</span>
+    </div>
+    <p class="sub" id="sumnote" style="margin-bottom:10px"></p>
+    <div class="tablewrap"><table id="summary"></table></div>
+  </section>
+
+  <footer id="footer"></footer>
+</div>
+<div id="tip" hidden></div>
+
+<script type="application/json" id="data">/*__DATA__*/null</script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/draco/draco_decoder.js"></script>
+<script>
+(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const DATA = JSON.parse($("data").textContent);
+const ITEMS = DATA.items, byId = new Map(ITEMS.map(it => [it.id, it]));
+const SHAPES = Object.keys(DATA.shapes);
+const KINDS = [["mesh", "triangle mesh (scan simplified + Draco)"], ["video", "grid coded as video"], ["fit", "grid stored exactly"], ["scan", "the scan"]];
+const RAMP = ["#cde2fb", "#b7d3f6", "#9ec5f4", "#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6", "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"];
+const CAPS = [0.03, 0.1, 0.3, 1];
+const css = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+const B = n => n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : `${Math.round(n).toLocaleString("en")} B`;
+const cells = v => v == null || !isFinite(v) ? "–" : v === 0 ? "0" : v >= 0.01 ? v.toFixed(3) : v >= 1e-4 ? v.toFixed(4) : v.toExponential(1);
+const kpts = n => (n >= 1000 ? `${n / 1000}k` : String(n));
+const NS = "http://www.w3.org/2000/svg";
+const mk = (parent, tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+const SH = () => DATA.shapes[state.shape];
+const colorOf = it => css(it.kind === "mesh" ? "--c-mesh" : it.kind === "scan" ? "--ink" : it.kind === "grid mesh" ? "--c-gridmesh" : `--c-${it.model}`);
+
+/* ---------- the two choices ---------- */
+// A choice: { kind, tris, bits, n, model, run }; resolve() turns it into an item of the current shape.
+const first = DATA.summary.find(s => s.shape === "bunny" && s.points === 10000 && s.model === "scalar") || DATA.summary[0];
+const fromItem = it => ({ kind: it.kind, tris: it.triangles, bits: it.bits, n: it.points, model: it.model, run: it.id, short: it.short });
+const state = { shape: first.shape, A: fromItem(byId.get(first.video_id || first.exact_id)), B: fromItem(byId.get(first.mesh_id || DATA.shapes[first.shape].scan)), color: "dist", cap: 0.3 };
+function fitOf(sel) {
+  const fits = Object.values(SH().fits);
+  let f = fits.find(x => x.points === sel.n && x.model === sel.model);
+  if (!f) { f = fits.find(x => x.model === sel.model) || fits[0]; sel.n = f.points; sel.model = f.model; }
+  return f;
+}
+function resolve(sel) {
+  const sh = SH();
+  if (sel.kind === "scan") return byId.get(sh.scan);
+  if (sel.kind === "mesh") {
+    if (!sh.tris.includes(sel.tris)) sel.tris = sh.tris.reduce((a, t) => Math.abs(Math.log(t / (sel.tris || 2000))) < Math.abs(Math.log(a / (sel.tris || 2000))) ? t : a, sh.tris[0]);
+    const bits = Object.keys(sh.mesh_ids[sel.tris]).map(Number);
+    if (!bits.includes(sel.bits)) sel.bits = bits.reduce((a, b) => Math.abs(b - (sel.bits || 11)) < Math.abs(a - (sel.bits || 11)) ? b : a, bits[0]);
+    return byId.get(sh.mesh_ids[sel.tris][sel.bits]);
+  }
+  const f = fitOf(sel);
+  if (sel.kind === "fit") return byId.get(f.exact);
+  const drawn = f.runs.map(i => byId.get(i)).filter(u => u.file);
+  let u = drawn.find(x => x.id === sel.run) || drawn.find(x => x.short === sel.short);
+  if (!u) {                               // the drawn run of this fit nearest in size to what was picked before
+    const prev = byId.get(sel.run), target = prev ? prev.bytes : 3000;
+    u = drawn.reduce((a, x) => Math.abs(Math.log(x.bytes / target)) < Math.abs(Math.log(a.bytes / target)) ? x : a, drawn[0]);
+  }
+  sel.run = u.id; sel.short = u.short;
+  return u;
+}
+let IA = null, IB = null;
+function pick(side, it) {
+  if (!it.file) return;
+  if (it.shape !== state.shape) state.shape = it.shape;
+  state[side] = fromItem(it);
+  update();
+}
+
+/* ---------- controls ---------- */
+function seg(el, items, current, onPick, disabled = () => false) {
+  el.innerHTML = "";
+  for (const [v, label] of items) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = label;
+    b.setAttribute("aria-pressed", String(String(v) === String(current)));
+    b.disabled = disabled(v);
+    b.addEventListener("click", () => onPick(v));
+    el.appendChild(b);
+  }
+}
+function setupRow(host, side) {
+  const sel = state[side], it = side === "A" ? IA : IB;
+  host.innerHTML = "";
+  const ctl = (label, el) => { const d = document.createElement("div"); d.className = "ctl"; const l = document.createElement("span"); l.textContent = label; d.append(l, el); host.appendChild(d); };
+  const segEl = (items, cur, onPick, dis) => { const e = document.createElement("div"); e.className = "seg"; seg(e, items, cur, onPick, dis); return e; };
+  const set = (k, v) => { sel[k] = v; update(); };
+  ctl("Stored as", segEl(KINDS, sel.kind, v => set("kind", v)));
+  const sh = SH();
+  if (sel.kind === "mesh") {
+    ctl("Triangles", segEl(sh.tris.map(t => [t, t === sh.triangles ? `all ${t.toLocaleString("en")}` : t.toLocaleString("en")]), sel.tris, v => set("tris", +v)));
+    const bits = Object.keys(sh.mesh_ids[sel.tris]).map(Number).sort((a, b) => a - b);
+    ctl("Draco bits per coordinate", segEl(bits.map(b => [b, String(b)]), sel.bits, v => set("bits", +v)));
+  } else if (sel.kind === "video" || sel.kind === "fit") {
+    const fits = Object.values(sh.fits);
+    const ns = [...new Set(fits.map(f => f.points))].sort((a, b) => a - b);
+    ctl("Points in the cloud", segEl(ns.map(n => [n, kpts(n)]), sel.n, v => set("n", +v)));
+    ctl("Model", segEl([["scalar", "scalar"], ["warp", "warp"]], sel.model, v => set("model", v), v => !fits.some(f => f.model === v)));
+    if (sel.kind === "video") {
+      const f = fitOf(sel), runs = f.runs.map(i => byId.get(i)), drawn = runs.filter(u => u.file);
+      const s = document.createElement("select");
+      s.setAttribute("aria-label", `Coding for ${side}`);
+      for (const u of drawn) {
+        const o = document.createElement("option");
+        o.value = u.id; o.textContent = `${u.short} · ${B(u.bytes)} · ${cells(u.rms_cells)} cells`;
+        o.selected = u.id === sel.run; s.appendChild(o);
+      }
+      s.addEventListener("change", () => { sel.run = s.value; sel.short = byId.get(s.value).short; update(); });
+      ctl(`Coding (${drawn.length} of ${runs.length} runs drawn; the rest are in the chart)`, s);
+    } else {
+      const n = document.createElement("span"); n.className = "note";
+      n.textContent = `the fitted grid without loss: ${B(it.bytes)} (band, float32 + xz); ${B(it.float32_bytes)} as plain float32`;
+      host.appendChild(n);
+    }
+  } else {
+    const n = document.createElement("span"); n.className = "note";
+    n.textContent = `${sh.triangles.toLocaleString("en")} triangles, ${sh.vertices.toLocaleString("en")} vertices: ${B(it.bytes)} as float32 positions and int32 indices; the reference for every distance`;
+    host.appendChild(n);
+  }
+}
+function renderControls() {
+  seg($("c-shape"), SHAPES.map(s => [s, s]), state.shape, v => { state.shape = v; update(); });
+  setupRow($("setupA"), "A");
+  setupRow($("setupB"), "B");
+  seg($("c-color"), [["plain", "plain"], ["dist", "distance to the scan"]], state.color, v => { state.color = v; renderControls(); renderViewer(); });
+  seg($("c-cap"), CAPS.map(c => [c, `${c} cells`]), state.cap, v => { state.cap = +v; renderControls(); renderViewer(); });
+  $("cap-ctl").hidden = state.color !== "dist";
+}
+
+/* ---------- names, ratio, tiles ---------- */
+function refPieces(it) {                  // the pieces of what this surface stands for: the fit's for a grid, the scan's for a mesh
+  if (it.kind === "video") return byId.get(SH().fits[it.fit].exact).pieces;
+  return byId.get(SH().scan).pieces;
+}
+function renderNumbers() {
+  const dot = it => `<span class="dot" style="background:${colorOf(it)}"></span>`;
+  const kindName = it => ({ mesh: "triangle mesh", video: "grid as video", fit: "grid, exact", scan: "scan" })[it.kind];
+  $("names").innerHTML = [["A", IA], ["B", IB]].map(([s, it]) => `<div><b>${s}</b>${dot(it)}<span>${it.name}</span><span class="sub">${kindName(it)}</span></div>`).join("");
+  const r = IB.bytes / IA.bytes, e = IA.rms_cells > 0 ? IB.rms_cells / IA.rms_cells : null;
+  $("ratio").innerHTML = `B is <b>${r >= 1 ? r.toFixed(2) + "×" : (1 / r).toFixed(2) + "× smaller than"}</b> ${r >= 1 ? "the size of " : ""}A`
+    + (e == null ? "." : `, and its RMS distance to the scan is <b>${e.toFixed(2)}×</b> A's.`);
+  const sh = SH(), pct = v => `${(v * sh.h * 100 / sh.height).toFixed(2)} % of the shape's height`;
+  const tile = (k, fmt, s, warn) => `<div class="tile"><div class="k">${k}</div>`
+    + [["A", IA], ["B", IB]].map(([side, it]) => `<div class="lr${warn && warn(it) ? " warn" : ""}"><span class="side">${side}</span>${fmt(it)}</div>`).join("")
+    + `<div class="s">${s}</div></div>`;
+  const scanBytes = byId.get(sh.scan).bytes;
+  $("tiles").innerHTML = [
+    tile("Size", it => `<b>${B(it.bytes)}</b><small>${it.kind === "scan" ? "" : `÷${(scanBytes / it.bytes).toFixed(0)}`}</small>`, `÷ = smaller than the scan as float32 (${B(scanBytes)})`),
+    tile("RMS distance to the scan", it => `<b>${cells(it.rms_cells)}</b><small>cells</small>`, `both ways; ${IA.rms_cells ? `A: ${pct(IA.rms_cells)}` : "one cell = " + sh.h.toFixed(4) + " units"}`),
+    tile("Surface → scan", it => `<b>${cells(it.to_scan_cells)}</b><small>cells</small>`, "RMS from points on the surface"),
+    tile("Scan → surface", it => `<b>${cells(it.from_scan_cells)}</b><small>cells</small>`, "RMS from points on the scan"),
+    tile("Largest distance", it => `<b>${cells(it.max_cells)}</b><small>cells</small>`, "either way"),
+    tile("Triangles · pieces", it => `<b>${it.triangles.toLocaleString("en")}</b><small>${it.pieces} piece${it.pieces > 1 ? "s" : ""}</small>`,
+      "extra pieces are red", it => it.pieces > refPieces(it)),
+  ].join("");
+}
+
+/* ---------- tooltip ---------- */
+const tip = $("tip");
+function showTip(html, ev) {
+  tip.innerHTML = html; tip.hidden = false;
+  const pad = 14, w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.clientX + pad, y = ev.clientY + pad;
+  if (x + w > innerWidth - 8) x = ev.clientX - w - pad;
+  if (y + h > innerHeight - 8) y = ev.clientY - h - pad;
+  tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${Math.max(8, y)}px`;
+}
+const hideTip = () => { tip.hidden = true; };
+function itemRows(it) {
+  const rows = [["size", B(it.bytes)], ["RMS to the scan", `${cells(it.rms_cells)} cells`], ["surface → scan", `${cells(it.to_scan_cells)} cells`],
+    ["scan → surface", `${cells(it.from_scan_cells)} cells`], ["triangles", it.triangles.toLocaleString("en")]];
+  if (it.pieces != null) rows.push(["pieces", String(it.pieces)]);
+  if (it.kind === "video") rows.push(["change from the fit", `${cells(it.change_cells)} cells`]);
+  rows.push(["3D view", it.file ? "click for B, shift-click for A" : "not stored for this one"]);
+  return rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+}
+
+/* ---------- chart ---------- */
+function niceTicks(lo, hi) {
+  const out = [];
+  for (let k = Math.floor(Math.log10(lo)) - 1; k <= Math.ceil(Math.log10(hi)) + 1; k++)
+    for (const m of [1, 2, 5]) { const v = m * 10 ** k; if (v >= lo * 0.999 && v <= hi * 1.001) out.push(v); }
+  return out.length > 8 ? out.filter(v => /^1/.test(v.toExponential())) : out;
+}
+const tickB = v => v >= 1e6 ? `${v / 1e6} MB` : v >= 1000 ? `${v / 1000} KB` : `${v} B`;
+const tickC = v => (v >= 0.001 && v < 100 ? String(+v.toPrecision(1)) : v.toExponential(0));
+function renderChart() {
+  const host = $("chart"), W = Math.max(320, host.clientWidth), H = Math.round(Math.min(440, Math.max(300, W * 0.72)));
+  const m = { l: 52, r: 14, t: 12, b: 42 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const pts = ITEMS.filter(it => it.shape === state.shape && it.kind !== "scan" && it.rms_cells > 0);
+  const bx = pts.map(p => p.bytes), by = pts.map(p => p.rms_cells);
+  const x0 = Math.min(...bx) / 1.3, x1 = Math.max(...bx) * 1.3, y0 = Math.max(Math.min(...by) / 1.4, 1e-4), y1 = Math.max(...by) * 1.4;
+  const X = v => m.l + (Math.log(v / x0) / Math.log(x1 / x0)) * pw, Y = v => m.t + (1 - Math.log(Math.max(v, y0) / y0) / Math.log(y1 / y0)) * ph;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "File size against RMS distance to the scan, log scales");
+  const gc = css("--grid"), ink2 = css("--ink-2"), mu = css("--muted");
+  for (const v of niceTicks(x0, x1)) { mk(svg, "line", { x1: X(v), x2: X(v), y1: m.t, y2: m.t + ph, stroke: gc }); mk(svg, "text", { x: X(v), y: H - 24, "text-anchor": "middle", "font-size": 11, fill: mu }).textContent = tickB(v); }
+  for (const v of niceTicks(y0, y1)) { mk(svg, "line", { x1: m.l, x2: m.l + pw, y1: Y(v), y2: Y(v), stroke: gc }); mk(svg, "text", { x: m.l - 6, y: Y(v) + 4, "text-anchor": "end", "font-size": 11, fill: mu }).textContent = tickC(v); }
+  mk(svg, "text", { x: m.l + pw / 2, y: H - 4, "text-anchor": "middle", "font-size": 11.5, fill: ink2 }).textContent = "file size (log scale)";
+  mk(svg, "text", { x: 12, y: m.t + ph / 2, "text-anchor": "middle", "font-size": 11.5, fill: ink2, transform: `rotate(-90 12 ${m.t + ph / 2})` }).textContent = "RMS distance to the scan, cells (log)";
+  // fronts: the least distance for each size, as steps
+  const F = SH().fronts;
+  for (const [k, col, dash] of [["grid mesh", "--c-gridmesh", "5 4"], ["mesh", "--c-mesh", null], ["scalar", "--c-scalar", null], ["warp", "--c-warp", null]]) {
+    const fr = F[k].map(i => byId.get(i));
+    if (fr.length < 2) continue;
+    let d = "";
+    fr.forEach((u, j) => { d += j ? ` H${X(u.bytes)} V${Y(u.rms_cells)}` : `M${X(u.bytes)} ${Y(u.rms_cells)}`; });
+    d += ` H${m.l + pw}`;
+    mk(svg, "path", { d, fill: "none", stroke: css(col), "stroke-width": 2, "stroke-linejoin": "round", ...(dash ? { "stroke-dasharray": dash } : {}) });
+  }
+  // points: every run faint; the ones with a 3D view solid and clickable
+  const order = [...pts].sort((a, b) => (a.file ? 1 : 0) - (b.file ? 1 : 0));
+  for (const it of order) {
+    const x = X(it.bytes), y = Y(it.rms_cells), col = colorOf(it);
+    const g = mk(svg, "g", it.file ? { class: "pt", tabindex: 0, role: "button", "aria-label": `${it.name}: ${B(it.bytes)}, ${cells(it.rms_cells)} cells`, style: "cursor:pointer" } : {});
+    if (it.file) mk(g, "circle", { cx: x, cy: y, r: 9, fill: "transparent" });
+    if (it.kind === "fit") mk(g, "rect", { x: x - 4.5, y: y - 4.5, width: 9, height: 9, fill: css("--surface"), stroke: col, "stroke-width": 2, transform: `rotate(45 ${x} ${y})` });
+    else mk(g, "circle", { cx: x, cy: y, r: it.file ? 3.6 : 2.6, fill: col, opacity: it.file ? 0.95 : 0.3 });
+    g.addEventListener("mousemove", ev => showTip(`<div class="h"><span class="dot" style="background:${col}"></span>${it.name}</div><table>${itemRows(it)}</table>`, ev));
+    g.addEventListener("mouseleave", hideTip);
+    if (it.file) {
+      g.addEventListener("click", ev => { hideTip(); pick(ev.shiftKey ? "A" : "B", it); });
+      g.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(ev.shiftKey ? "A" : "B", it); } });
+    }
+  }
+  for (const [s, it] of [["A", IA], ["B", IB]]) {
+    if (!(it.rms_cells > 0)) continue;
+    const x = X(it.bytes), y = Y(it.rms_cells);
+    mk(svg, "circle", { cx: x, cy: y, r: 9, fill: "none", stroke: css("--ink"), "stroke-width": 2 });
+    const right = x < m.l + pw - 30;
+    mk(svg, "text", { x: right ? x + 13 : x - 13, y: y - 8, "text-anchor": right ? "start" : "end", "font-size": 12, "font-weight": 700, fill: css("--ink") }).textContent = s;
+  }
+  host.innerHTML = ""; host.appendChild(svg);
+  $("legend").innerHTML = [["--c-mesh", "triangle mesh (scan simplified + Draco)"], ["--c-scalar", "scalar grid as video"], ["--c-warp", "warp grid as video"]]
+    .map(([c, l]) => `<span><span class="line" style="border-color:${css(c)}"></span>${l}</span>`).join("")
+    + `<span><span class="line dashed" style="border-color:${css("--c-gridmesh")}"></span>a grid's mesh as triangles + Draco</span>`
+    + `<span><span class="diamond"></span>grid stored exactly</span><span><span class="hollow"></span>faint: no 3D view stored</span>`
+    + `<span>lines: the least distance for each size</span>`;
+}
+
+/* ---------- summary table ---------- */
+function renderSummary() {
+  const rows = DATA.summary;
+  $("sumnote").textContent = `For each fit: the smallest coded run whose RMS distance to the scan is within 10 % of the fit's own (stored exactly), and the smallest simplified + Draco mesh within the same distance.`;
+  const head = `<thead><tr><th>fit</th><th>fit: distance</th><th>exact grid</th><th>smallest video</th><th>size</th><th>distance</th><th>smallest mesh</th><th>size</th><th>distance</th><th>video ÷ mesh</th></tr></thead>`;
+  const body = rows.map((s, i) => {
+    const on = (IA && s.video_id === IA.id && s.mesh_id === IB.id) ? " on" : "";
+    const v = s.video ? byId.get(s.video_id) : null, me = s.mesh ? byId.get(s.mesh_id) : null;
+    return `<tr class="run${on}" data-i="${i}" tabindex="0"><td>${s.shape} ${kpts(s.points)} ${s.model}</td><td>${cells(s.fit_cells)}</td><td>${B(byId.get(s.exact_id).bytes)}</td>
+      <td class="l">${v ? v.short : "–"}</td><td>${v ? B(v.bytes) : "–"}</td><td>${v ? cells(v.rms_cells) : "–"}</td>
+      <td class="l">${me ? `${me.triangles.toLocaleString("en")} tri, ${me.bits}-bit` : "–"}</td><td>${me ? B(me.bytes) : "–"}</td><td>${me ? cells(me.rms_cells) : "–"}</td>
+      <td>${v && me ? (v.bytes / me.bytes).toFixed(2) : "–"}</td></tr>`;
+  }).join("");
+  $("summary").innerHTML = head + `<tbody>${body}</tbody>`;
+}
+function pickRow(i) {
+  const s = DATA.summary[i];
+  state.shape = s.shape;
+  state.A = fromItem(byId.get(s.video_id || s.exact_id));
+  if (s.mesh_id) state.B = fromItem(byId.get(s.mesh_id));
+  update();
+}
+$("summary").addEventListener("click", ev => { const tr = ev.target.closest("tr.run"); if (tr) pickRow(+tr.dataset.i); });
+$("summary").addEventListener("keydown", ev => { const tr = ev.target.closest("tr.run"); if (tr && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); pickRow(+tr.dataset.i); } });
+
+/* ---------- stored surfaces: one script file each, decoded with Draco's own decoder ---------- */
+const files = new Map();                   // sid -> { promise, resolve, reject, data }
+window.GVM_ADD = (sid, draco, dist) => { const e = files.get(sid); if (e) e.resolve({ draco, dist }); };
+function loadFile(sid) {
+  if (!files.has(sid)) {
+    const e = {}; e.promise = new Promise((res, rej) => { e.resolve = res; e.reject = rej; });
+    files.set(sid, e);
+    const s = document.createElement("script");
+    s.src = `${DATA.files}/${sid}.js`;
+    s.onerror = () => { files.delete(sid); e.reject(new Error(`could not read ${DATA.files}/${sid}.js; that folder must stay next to this page`)); };
+    s.onload = () => s.remove();
+    document.head.appendChild(s);
+  }
+  return files.get(sid).promise;
+}
+let dracoP = null;
+function draco() {                         // resolves to { D }: the module itself has a .then of its own, so a promise must not return it
+  if (!dracoP) dracoP = new Promise((res, rej) => {
+    if (typeof DracoDecoderModule === "undefined") { rej(new Error("the Draco decoder did not load (it comes from cdn.jsdelivr.net)")); return; }
+    DracoDecoderModule({ onModuleLoaded: D => res({ D }) });
+  });
+  return dracoP;
+}
+const bytesOf = b64 => { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return u8; };
+function decodeDraco(D, u8) {
+  const buffer = new D.DecoderBuffer(); buffer.Init(new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength), u8.byteLength);
+  const dec = new D.Decoder(), mesh = new D.Mesh(), st = dec.DecodeBufferToMesh(buffer, mesh);
+  if (!st.ok()) throw new Error(`Draco: ${st.error_msg()}`);
+  const nf = mesh.num_faces(), nv = mesh.num_points();
+  const fb = nf * 12, fp = D._malloc(fb); dec.GetTrianglesUInt32Array(mesh, fb, fp);
+  const F = new Uint32Array(D.HEAPF32.buffer, fp, nf * 3).slice(); D._free(fp);
+  const attr = dec.GetAttribute(mesh, dec.GetAttributeId(mesh, D.POSITION)), pb = nv * 12, pp = D._malloc(pb);
+  dec.GetAttributeDataArrayForAllPoints(mesh, attr, D.DT_FLOAT32, pb, pp);
+  const P = new Float32Array(D.HEAPF32.buffer, pp, nv * 3).slice(); D._free(pp);
+  D.destroy(mesh); D.destroy(dec); D.destroy(buffer);
+  return { P, F, nv, nf };
+}
+const surfaces = new Map();                // item id -> Promise<{ geom, dist }>
+function surface(it) {
+  if (!surfaces.has(it.id)) {
+    const p = (async () => {
+      const [{ draco: d64, dist }, { D }] = await Promise.all([loadFile(it.file), draco()]);
+      const m = decodeDraco(D, bytesOf(d64));
+      const raw = await new Response(new Blob([bytesOf(dist)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
+      const q = new Uint16Array(raw), d = new Float32Array(q.length);
+      for (let i = 0; i < q.length; i++) d[i] = q[i] * DATA.dist_step;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(m.P, 3));
+      g.setIndex(new THREE.BufferAttribute(m.F, 1));
+      g.computeVertexNormals();
+      return { geom: g, dist: d, nf: m.nf };
+    })();
+    surfaces.set(it.id, p);
+    p.catch(() => surfaces.delete(it.id));
+    while (surfaces.size > 14) { const k = surfaces.keys().next().value; surfaces.get(k).then(s => s.geom.dispose()).catch(() => {}); surfaces.delete(k); }
+  }
+  return surfaces.get(it.id);
+}
+
+/* ---------- 3D viewer ---------- */
+const canvas = $("gl"), vbox = $("vbox");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+renderer.setScissorTest(true);
+const camera = new THREE.PerspectiveCamera(32, 1, 0.05, 50);
+const HOME = new THREE.Vector3(1.6, 1.3, 4.0);
+camera.position.copy(HOME);
+const controls = new THREE.OrbitControls(camera, canvas);
+controls.enableDamping = false; controls.rotateSpeed = 0.8;
+const panes = { A: new THREE.Scene(), B: new THREE.Scene() };
+for (const sc of Object.values(panes)) sc.add(new THREE.HemisphereLight(0xffffff, 0x404858, 0.55));
+const light = new THREE.DirectionalLight(0xffffff, 0.85);
+let layout = { stacked: false, w: 0, h: 0 }, M = null;
+function ringTexture() {
+  const c = document.createElement("canvas"); c.width = c.height = 64;
+  const x = c.getContext("2d"); x.strokeStyle = "#fff"; x.lineWidth = 7; x.beginPath(); x.arc(32, 32, 26, 0, 2 * Math.PI); x.stroke();
+  return new THREE.CanvasTexture(c);
+}
+const RING = ringTexture();
+function mats() {
+  const c = n => new THREE.Color(css(n));
+  return {
+    out: new THREE.MeshStandardMaterial({ color: c("--mesh"), roughness: 0.55, metalness: 0.05, side: THREE.FrontSide }),
+    outV: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.6, metalness: 0.0, side: THREE.FrontSide }),
+    inn: new THREE.MeshStandardMaterial({ color: c("--inside"), roughness: 0.8, side: THREE.BackSide }),
+    ring: new THREE.SpriteMaterial({ map: RING, color: c("--critical"), depthTest: false, sizeAttenuation: false, transparent: true }),
+    box: new THREE.LineBasicMaterial({ color: c("--axis") }),
+  };
+}
+M = mats();
+const rampRGB = () => RAMP.map(hx => [parseInt(hx.slice(1, 3), 16) / 255, parseInt(hx.slice(3, 5), 16) / 255, parseInt(hx.slice(5, 7), 16) / 255]);
+function colorsFor(d, cap) {
+  const rgb = rampRGB(), n = rgb.length - 1, out = new Float32Array(3 * d.length);
+  for (let v = 0; v < d.length; v++) {
+    const t = Math.min(1, d[v] / cap) * n, i = Math.min(n - 1, Math.floor(t)), a = t - i;
+    for (let c = 0; c < 3; c++) out[3 * v + c] = rgb[i][c] * (1 - a) + rgb[i + 1][c] * a;
+  }
+  return out;
+}
+let CUR = null, token = 0;
+async function loadViewer() {
+  const t = ++token, a = IA, b = IB;
+  $("loading").hidden = false; $("loading").textContent = "Loading the two surfaces…";
+  try {
+    const [sa, sb] = await Promise.all([surface(a), surface(b)]);
+    if (t !== token) return;
+    CUR = { a, b, sa, sb };
+    $("loading").hidden = true;
+    renderViewer();
+  } catch (e) { if (t === token) $("loading").textContent = `Could not show the surfaces: ${e.message}`; }
+}
+function renderViewer() {
+  if (!CUR) return;
+  const dist = state.color === "dist";
+  for (const [which, it, S] of [["A", CUR.a, CUR.sa], ["B", CUR.b, CUR.sb]]) {
+    const scene = panes[which];
+    for (const ch of [...scene.children]) if (!ch.isLight) scene.remove(ch);
+    scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2, 2, 2)), M.box));
+    if (dist) S.geom.setAttribute("color", new THREE.BufferAttribute(colorsFor(S.dist, state.cap), 3));
+    scene.add(new THREE.Mesh(S.geom, dist ? M.outV : M.out));
+    scene.add(new THREE.Mesh(S.geom, M.inn));
+    for (const c of it.extras || []) { const sp = new THREE.Sprite(M.ring); sp.position.set(...c); sp.scale.set(0.045, 0.045, 1); scene.add(sp); }
+  }
+  const warn = it => it.pieces > refPieces(it) ? `<div class="warn">⚠ ${it.pieces} pieces (red rings)</div>` : "";
+  const lab = (s, it) => `<div class="t">${s} · ${it.short}</div><div class="s">${B(it.bytes)} · ${cells(it.rms_cells)} cells · ${it.triangles.toLocaleString("en")} tri</div>${warn(it)}`;
+  $("labA").innerHTML = lab("A", CUR.a); $("labB").innerHTML = lab("B", CUR.b);
+  const ramp = RAMP.map(c => `<span style="background:${c}"></span>`).join("");
+  $("vlegend").innerHTML = dist
+    ? `<span>distance to the scan: 0<span class="rampbar">${ramp}</span>${state.cap} cells or more</span><span><i style="background:${css("--inside")}"></i>inside face</span><span><i style="border:2px solid ${css("--critical")}; border-radius:50%; width:9px; height:9px"></i>extra piece</span>`
+    : `<span><i style="background:${css("--mesh")}"></i>surface</span><span><i style="background:${css("--inside")}"></i>inside face</span><span><i style="border:2px solid ${css("--critical")}; border-radius:50%; width:9px; height:9px"></i>extra piece</span>`;
+  $("distnote").textContent = dist ? "Colours: distance to the scan at the vertices, computed in Python (exact point-to-triangle, pymeshlab); large triangles were split into smaller flat ones for this, so the colours also show the error inside them." : "";
+  draw();
+}
+function resize() {
+  const w = vbox.clientWidth, stacked = w < 560;
+  const paneH = stacked ? Math.round(Math.min(340, w * 0.85)) : Math.round(Math.min(520, Math.max(320, w * 0.62)));
+  const h = stacked ? paneH * 2 : paneH;
+  layout = { stacked, w, h };
+  renderer.setSize(w, h, false); canvas.style.height = `${h}px`;
+  const la = $("labA"), lb = $("labB");
+  la.style.left = "0"; la.style.top = "0";
+  if (stacked) { lb.style.left = "0"; lb.style.top = `${paneH}px`; la.style.maxWidth = lb.style.maxWidth = "100%"; }
+  else { lb.style.left = "50%"; lb.style.top = "0"; la.style.maxWidth = lb.style.maxWidth = "48%"; }
+  draw();
+}
+function draw() {
+  const { stacked, w, h } = layout;
+  if (!w) return;
+  const pw = stacked ? w : w / 2, ph = stacked ? h / 2 : h;
+  camera.aspect = pw / ph; camera.updateProjectionMatrix();
+  const bg = new THREE.Color(css("--surface"));
+  for (const [i, which] of ["A", "B"].entries()) {
+    const x = stacked ? 0 : i * pw, yTop = stacked ? i * ph : 0, y = h - yTop - ph;
+    renderer.setViewport(x, y, pw, ph); renderer.setScissor(x, y, pw, ph); renderer.setClearColor(bg, 1);
+    light.position.copy(camera.position).add(new THREE.Vector3(0.6, 1.2, 0.4));
+    panes[which].add(light);
+    renderer.render(panes[which], camera);
+  }
+}
+controls.addEventListener("change", draw);
+$("resetView").addEventListener("click", () => { camera.position.copy(HOME); controls.target.set(0, 0, 0); controls.update(); draw(); });
+$("swapBtn").addEventListener("click", () => { [state.A, state.B] = [state.B, state.A]; update(); });
+new ResizeObserver(resize).observe(vbox);
+
+/* ---------- updates ---------- */
+function onTheme() { M = mats(); renderControls(); renderNumbers(); renderChart(); renderSummary(); renderViewer(); }
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onTheme);
+new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+function update() {
+  IA = resolve(state.A); IB = resolve(state.B);
+  renderControls(); renderNumbers(); renderChart(); renderSummary();
+  loadViewer();
+}
+let chartW = 0;
+new ResizeObserver(() => { const w = $("chart").clientWidth; if (Math.abs(w - chartW) > 2) { chartW = w; if (IA) renderChart(); } }).observe($("chart"));
+$("footer").innerHTML = `<p>Built ${DATA.built} by <code>code/compress/compare_page.py</code> from <code>data/compression/mesh_baseline.json</code>
+  (<code>code/compress/mesh_baseline.py</code>) and the results of <code>code/compress/grid_video.py</code>. Everything was computed in Python;
+  this page decodes the stored surfaces (Draco's JavaScript decoder) and draws them.</p>
+  <p>Distance to the scan: RMS both ways, sqrt((mean d(surface → scan)² + mean d(scan → surface)²) / 2), from ${DATA.samples.toLocaleString("en")} points
+  spread uniformly over each surface, exact point-to-triangle distances (pymeshlab), in cells of the 32³ grid. The scan, not the point cloud the grids were
+  fitted to, so there is no floor from the cloud's spacing. The bunny scan has holes in its base; the closed grid surfaces cover them, which adds to
+  their surface → scan side.</p>
+  <p>Triangle meshes: the scan simplified with quadric edge collapse (pyfqmr) and stored with Draco (compression level 10); the bytes are the Draco
+  file's, and the surface drawn is that file decoded. Grids: each 32³ fit (from a cloud of 2.5k, 10k or 40k points) as coded by
+  <code>grid_video.py</code>; the bytes are the measured bitstreams, the surface is marching cubes at depth ${DATA.depth} of the decoded grid
+  (computed in Python and stored for display as a Draco 16-bit file: vertices within 0.0005 cells; Draco leaves out zero-area triangles, so a
+  drawn grid surface can have a few triangles fewer than the count given). "A grid's mesh as triangles": the marching-cubes mesh of a fit,
+  stored with Draco instead of the grid.</p>
+  <p>Colours: the distance of each drawn vertex to the scan. For this every triangle longer than half a cell is split into smaller flat ones (the
+  same surface), since a coarse mesh has its vertices on the scan and its error inside the triangles.</p>`;
+update();
+})();
+</script>

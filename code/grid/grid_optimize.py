@@ -95,7 +95,7 @@ import torch
 import optimization.classify_optimize as C
 import optimization.optimize as O
 from core.geometry import closest_point_triangle, count_pieces, point_mesh_dist2
-from core.paths import GRID_FITS, REPO, output_path
+from core.paths import EXAMPLES, GRID_FITS, REPO, output_path
 from grid import targets as T
 from grid.grid import DT, Grid, GridModel, basis
 from grid.grid_marching import extract_topology, mesh_check
@@ -569,6 +569,17 @@ def save_fit(path, model: GridModel, p, target: T.GridTarget, cfg: GridFitConfig
         json.dump(data, fh, indent=1)
 
 
+def _moved_target(src: _Path, fit_path: _Path) -> _Path:
+    """A target file that is no longer where the fit file says (e.g. a temporary folder
+    cleared by a restart): the same file name next to the fit file, in the folder above
+    it or a `clouds` folder there, or in the examples. `src` itself if none exists."""
+    for folder in (fit_path.parent, fit_path.parent.parent, fit_path.parent.parent / "clouds",
+                   EXAMPLES / "point_clouds", EXAMPLES / "functions"):
+        if (folder / src.name).exists():
+            return folder / src.name
+    return src
+
+
 def load_fit(path) -> dict:
     """{'model', 'params', 'grid', 'target' (GridTarget or None), 'data'} from a grid fit file."""
     with open(path) as fh:
@@ -582,6 +593,8 @@ def load_fit(path) -> dict:
     src = tinfo.get("source")
     if src:
         cand = _Path(src) if _Path(src).is_absolute() else REPO / src
+        if not cand.exists():
+            cand = _moved_target(cand, _Path(path).resolve())
         try:
             if tinfo.get("kind") == "function":
                 target = T.load_target(grid, function=str(cand if cand.exists() else tinfo.get("name")))

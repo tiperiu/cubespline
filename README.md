@@ -5,7 +5,9 @@ trilinear interpolation of the values; its level set `f = level` (default 0) is 
 surface. This repo extracts that surface with subdivided marching cubes, views it
 with Polyscope, and optimizes the values so the surface matches a target: one cube
 (`code/core`, `code/optimization`), or a whole grid of cubes that share their corner
-values (`code/grid`, see [Grids of cubes](#grids-of-cubes-codegrid)).
+values (`code/grid`, see [Grids of cubes](#grids-of-cubes-codegrid)). The grid fit uses
+positions only; the earlier method with normals is kept apart in `code/grid_normals`
+(see [With normals](#with-normals-kept-apart-codegrid_normals)).
 
 ## Project layout
 
@@ -15,7 +17,9 @@ cubespline/
   code/
     core/           the single cube: representation, meshing, placement; mesh geometry
     optimization/   the single-cube optimizers
-    grid/           grids of cubes: models, meshing, targets, optimizer, examples script
+    grid/           grids of cubes: models, meshing, targets, optimizer, examples script (positions only)
+    grid_normals/   the grid fit with normals (the method of 2026-11-22), kept apart from grid/
+    explorer/       runs both grid methods on every target and builds the fit explorer page
     visualization/  the viewers
     tests/          tests
   examples/
@@ -24,6 +28,8 @@ cubespline/
   data/
     fits/           fit files of the single-cube optimizers (default --out)
     fits/grid/      fit files of the grid optimizer
+    fits/grid_normals/  fit files of the grid optimizer with normals
+    explorer/       the fit explorer: fits of both methods, measurements, the page
 ```
 
 | file | what it does |
@@ -42,9 +48,17 @@ cubespline/
 | `code/grid/grid_optimize.py` | fit a grid to a target: chamfer (closed form → Sampson → chamfer through marching cubes), logistic, ES, GRPO |
 | `code/grid/fit_examples.py` | fit every example, save the fits and print a results table |
 | `code/grid/make_examples.py` | write the example point clouds from the example functions |
+| `code/grid_normals/grid_optimize.py`, `targets.py` | the grid fit **with normals**: `code/grid`'s two files as of commit 02487f7, with their own output folder `data/fits/grid_normals/` |
+| `code/explorer/run_fits.py` | run every fit of the explorer with both methods (normals / positions only), in parallel |
+| `code/explorer/build_page.py`, `page.html` | measure all of them against the true surface and write the fit explorer, one HTML file that opens from disk |
+| `code/compress/grid_video.py` | a grid fit as a short video (slices as frames, ffmpeg), the band, and the surface change after decoding |
+| `code/compress/report.py`, `cloud_check.py` | tables of the results; the error against the cloud after coding |
+| `code/compress/viewer_page.py`, `viewer.html` | one HTML file (opens from disk) to compare each fit with its decoded versions in 3D, with sizes |
+| `code/compress/mesh_baseline.py` | the scan simplified and stored with Draco, against the grids coded as video, all measured against the scan |
+| `code/compress/compare_page.py`, `compare.html` | a page (opens from disk) to compare any two of them: numbers, chart and the two surfaces, all computed in Python |
 | `code/visualization/viewer.py` | Polyscope viewer for one cube: cube, corner values, mesh, sliders for the values / depth / level; `--load fit.json` |
 | `code/visualization/grid_viewer.py` | Polyscope viewer for grids: examples, fits, cells, displacements; fit from the window |
-| `code/tests/test_*.py` | tests: `test_cubespline`, `test_optimize`, `test_classify`, `test_box` (one cube), `test_grid` (grids) |
+| `code/tests/test_*.py` | tests: `test_cubespline`, `test_optimize`, `test_classify`, `test_box` (one cube), `test_grid` (grids), `test_grid_normals` (the method with normals), `test_compress` (grids as video) |
 
 **Running.** Run every script from anywhere, e.g. `python code/optimization/optimize.py`
 from the project folder: each script puts `code/` on the Python path itself, and
@@ -53,7 +67,8 @@ Cube`). In PyCharm, optionally mark `code/` as a Sources Root so it resolves the
 imports in the editor.
 
 **Data.** Unless `--out` says otherwise, the single-cube optimizers write their fit
-files to `data/fits/` and the grid optimizer to `data/fits/grid/`. The viewers list
+files to `data/fits/`, the grid optimizer to `data/fits/grid/` and the one with normals
+to `data/fits/grid_normals/`. The viewers list
 the fit files of the folder they are started from and of those folders, and
 `--load NAME` also finds a file by name there.
 
@@ -443,11 +458,32 @@ weights, with the corner order `n = i + 2j + 4k` used everywhere.
 
 ### Meshing (`grid_marching.py`)
 
-Every cell is split into `2^depth` sub-cells per axis (`--depth`, default 2), and the
-field is evaluated once at every lattice point, so neighbouring cells always agree.
-The sub-cells whose corners change sign are triangulated with the case table, face
-decider and welding of the single-cube mesher, and one vertex is placed on each
-crossed lattice edge:
+Every cell is split into `2^depth` sub-cells per axis (`--depth`, default 2). Only
+the cells the surface can pass through are meshed (`candidate_cells`), decided from
+the numbers alone:
+
+* **scalar**: the field in a cell is a weighted average of its 8 corner values
+  (trilinear weights are ≥ 0 and sum to 1), so a cell whose corners are all on one
+  side of the level has no surface;
+* **warp**: the displacement in a cell is a weighted average of its 8 corner
+  displacements, so the warped points of a cell stay in a box
+  `[c + min D, c + 1 + max D]` (per axis, in cells); `G` is trilinear in each cell,
+  so over that box it lies between its values at the corners of the pieces the cell
+  faces cut the box into. A quick window test (`ceil(max |D|)` cells) drops the
+  cells far from the surface first.
+
+A cell is dropped only when all these values are beyond a few round-off tolerances
+from the level. The mesh is the same, in the same order, as when every sub-cell of
+the grid is looked at (test `test_meshing_only_candidate_cells_gives_the_same_mesh`;
+also checked bit for bit on all the saved Stanford fits), so fits made before this
+change are unchanged. The work and memory grow with the surface (4× per doubling of
+the cells) instead of the volume (8×): at 64³, depth 2, looking at every sub-cell
+took 4.5–7 s and 11 GB per mesh.
+
+In the cells kept, the field is evaluated once at every lattice point, so
+neighbouring cells always agree. The sub-cells whose corners change sign are
+triangulated with the case table, face decider and welding of the single-cube
+mesher, and one vertex is placed on each crossed lattice edge:
 
 * **scalar**: exact, because the field is linear along a lattice edge;
 * **warp**: found by bisection, then written as `t = t* − f/f_t` with `f_t`
@@ -615,6 +651,14 @@ directions, the RMS in cells, the number of surface pieces, the watertightness c
 and, for warp, the largest displacement. For a cloud it also prints the floor, the RMS
 a perfect surface would get, `sqrt(area / (2π N))`.
 
+**Fit files.** A fit is saved as JSON: the grid, the model, all the values (G, and D
+for warp), the target (kind, name, path), the settings, the stages and the error
+report. `grid_optimize.load_fit(path)` reads it back with its target, so nothing is
+fitted again; the viewer, `grid_overview.py` and `code/compress/grid_video.py` load fits
+this way. If the target file is no longer where the fit says (a temporary folder
+cleared by a restart), `load_fit` looks for the same file name next to the fit file,
+in the folder above it or a `clouds` folder there, and in `examples/`.
+
 ### Viewing
 
 ```bash
@@ -771,3 +815,209 @@ tried:
 * **The labelled points** are moved from target points in random directions, so they
   are balanced (half inside): random moves from a convex surface end up outside about
   twice as often.
+
+### With normals, kept apart (`code/grid_normals`)
+
+The method with normals is kept as a second, separate method (2026-12-15), so both can be
+run and compared. `code/grid_normals/grid_optimize.py` and `targets.py` are
+`code/grid`'s two files as they were at commit 02487f7 (2026-11-22), the last version with
+normals; they share only the grid, the marching cubes and the optimizers with
+`code/grid`. Normals enter in stage 1 (`h ∇f = n`), stage 2 (a normal term; the sign-term
+points are moved along the normals), stage 3 (fit → target to the nearest point's tangent
+plane), a cloud's inside/outside (the side of the nearest point's tangent plane) and the
+classification samples (moved along the normals). A function's normals are `∇g`; a
+cloud's come from its file (`x y z nx ny nz`) or are estimated by PCA of 16 neighbours,
+oriented by propagation. Fits go to `data/fits/grid_normals/` and carry `"normals": true`.
+
+```bash
+python code/grid_normals/grid_optimize.py --points ellipsoid_long --model warp --dims 16
+python -m pytest code/tests/test_grid_normals.py -q        # 7 tests, about 20 s
+```
+
+### Fit explorer: with and without normals (`code/explorer`)
+
+Every target fitted by both methods with the same settings (defaults, seed 0): the 9
+example functions, the 11 example clouds and the Stanford bunny and armadillo (clouds of
+40 000, 10 000, 2 500 and 625 points), on 8³ and 16³ cells, scalar and warp, chamfer,
+logistic, ES and GRPO: 896 fits, 73 min on the Mac (8 at a time, one thread each, so the
+times compare). The scans' clouds with normals are `data/work/stanford/normals/*.xyz`:
+the same points, with the scan mesh's normals (area-weighted vertex normals interpolated
+at the point; by the ray vote, 99.9 % (bunny) and 98.7 % (armadillo) point outward).
+
+```bash
+python code/explorer/run_fits.py       # → data/explorer/fits/{normals,positions}/ (skips fits that exist)
+python code/explorer/build_page.py     # → data/explorer/cubespline_fit_explorer_normals.html (about 3 min)
+```
+
+`build_page.py` measures both methods the same way, against the true surface: a function
+(and a cloud, against the function it was sampled from) by `evaluate()` (mesh samples →
+`|g| / |∇g|`, 20 000 surface samples → mesh, exact), a scan against its mesh (exact
+point-to-mesh both ways, 20 000 samples each). The page is one file (15 MB, opens from
+disk; three.js and the Draco decoder from a CDN): pick the targets (functions, clouds,
+or bunny / armadillo and the number of points), A and B (model, grid, method, with
+normals or positions only), then see a summary of what the normals change, the per-target
+chart, both surfaces in 3D and a table of all fits.
+
+Positions only ÷ with normals, geometric means of the RMS to the true surface (above 1:
+better with normals), chamfer:
+
+| targets | model | 8³ | 16³ | 16³ target → fit | 16³ fit → target | 16³ extra pieces (N / P) |
+|---|---|---|---|---|---|---|
+| functions (9) | scalar | 0.96 | 0.95 | 0.95 | 0.95 | 0 / 0 |
+| functions | warp | 1.17 | 1.21 | 1.20 | 1.23 | 0 / 0 |
+| example clouds (11) | scalar | 0.89 | 1.03 | 1.03 | 1.03 | 0 / 0 |
+| example clouds | warp | 1.19 | 1.24 | 1.23 | 1.24 | 0 / 0 |
+| scans (8) | scalar | 0.49 | 0.40 | 1.17 | 0.35 | 8 / 2 |
+| scans | warp | 0.45 | 0.34 | 1.17 | 0.30 | 8 / 2 |
+
+* On the example shapes the normals help the warp fits (1.2× lower RMS, lower on 10 of 11
+  clouds at 16³) and change little for scalar ones.
+* On the scans positions only is 2–3× better: the fits with normals cover the scan more
+  closely (target → fit 1.17× lower) but make surface where there is none, extra pieces
+  in all 8 at 16³. A point's side with normals is the side of the nearest cloud point's
+  tangent plane, which is wrong in concave places away from the points (worst on the
+  625-point clouds); the ray vote of the positions method does not have that problem.
+* Logistic, ES and GRPO: on functions mixed (0.72–1.32); on the example clouds logistic
+  warp is about 1.25× better with normals; on the scans positions only is 1.5–3× better,
+  again by fit → target, while with normals target → fit is 1.5–2.3× lower at 16³.
+* Time: positions-only chamfer takes 1.3–2.1× longer on functions, about 1.1× on clouds;
+  positions-only classification of clouds and scans is 2–5× faster (the ray-vote labels
+  are a lookup, the tangent-plane labels a nearest-point search).
+
+## Grids as video (`code/compress`)
+
+A grid fit stored as a short video: the vertex lattice cut into slices along z, one
+frame per slice (33 frames of 33 × 33 at 32³), monochrome for G and YUV 4:4:4 for the
+displacement (Dx, Dy, Dz) of the warp model. The values are quantized to 8–16 bits and
+coded with ffmpeg (x264, x265, AV1 through libaom, FFV1 lossless). The decoded grid is
+meshed (depth 2) and its surface compared with the original surface: RMS and maximum
+point-to-mesh distance both ways, in cells, plus surface pieces and watertightness.
+
+```bash
+python code/compress/grid_video.py data/work/stanford/fits/bunny_10000:32:scalar:chamfer.json   # → data/compression/<fit>/
+python code/compress/report.py data/compression > data/compression/summary.md
+python code/compress/cloud_check.py --limit 0.02          # the error against the cloud after coding
+python code/compress/viewer_page.py                       # → data/compression/grid_video_viewer.html
+```
+
+`viewer_page.py` decodes the saved bitstreams again (ffmpeg, decoding only) and writes one
+HTML file of about 27 MB that opens straight from disk. Pick a fit, then two codings in the
+rows **Left** and **Right** (codec, bit depth, frames, band, quality, stored signs; Left can
+also be the fit itself). The page opens on AV1 10-bit tiled CRF 48 against CRF 24. It shows
+both sizes and surface changes side by side, every run of the fit in a size-against-change
+chart (click a point for Right, shift-click for Left), the two surfaces side by side (coloured
+by their distance to each other, extra pieces ringed), the frames of the right run going into
+the encoder and coming out of the decoder, and a table of all runs. Both choices stay when the
+fit changes. It shows only runs that `grid_video.py` measured.
+The page stores grids, not meshes, and meshes them itself with the same lattice, case table
+(exported from `core.marching`), face decider and welding as `extract_topology`, only in the
+candidate cells (a warp vertex is placed by regula falsi instead of bisection). Over 648 runs
+of the 12 fits the face count matched the Python mesh on 645; on 3 it was 4 faces off (one of
+them with one tiny piece fewer): quantized values make exact ties on a face saddle, where the
+order of the floating-point sums decides. A surface takes about 25 ms (scalar) or 70 ms (warp).
+
+**The band.** The surface depends on few of the values. A trilinear cell lies between
+its smallest and largest corner value, so a cell whose corners share a sign has no
+surface: for the scalar model only the corners of the cells with surface matter, the
+other values only by their sign. Before coding, G is clamped to `[-T, T]`, `T` the
+largest `|G|` on the band; the mesh is exactly the same and most of each frame becomes
+flat. For warp, D matters at the corners of the candidate cells and G at the vertices
+of the cells their warped boxes reach; D is set to 0 and G clamped elsewhere, and the
+band is grown where the mesh changed (on the 12 fits below it never had to be). On the
+32³ Stanford fits the band holds 11–17 % of G for scalar, and 23–33 % of G and 12–18 %
+of D for warp; `T` is 0.3–0.8 against `max |G|` of 2.5–2.9.
+
+**Results** (32³ fits of the bunny and the armadillo from 2500, 10000 and 40000 points;
+bytes, geometric mean over the 6 fits of each model; the fits are 0.10–0.46 cells RMS
+from their clouds):
+
+| | scalar (35 937 values) | warp (143 748 values) |
+|---|---|---|
+| float32 | 143 748 | 574 992 |
+| float32 + xz/zstd | 119 643 | 171 897 |
+| band, float32 + xz/zstd (same mesh) | 35 377 | 101 584 |
+| band, 8 bits + xz/zstd (≤ 0.0074 cells) | 9 524 | 25 001 |
+| best video, ≤ 0.02 cells | 6 343 (AV1 10 bits, slices tiled into one image) | 26 573 (x264 10 bits) |
+| best video, ≤ 0.05 cells | 3 620 (AV1 10 bits, tiled) | 14 363 (AV1 12 bits) |
+| without the band, ≤ 0.01 cells | 18 342 (AV1 10 bits, lossless) | 49 666 (10 bits + xz/zstd) |
+
+* The band does most of the work: 3.4× (scalar) on its own with no change at all, and
+  at the same surface change the files without it are 2–5× larger.
+* Video codecs win over quantization + xz/zstd only when some change is allowed: at
+  ≤ 0.02 cells AV1 is 1.5× smaller than 8 bits + xz/zstd, at ≤ 0.05 cells 2.6×. Near
+  lossless, 8 bits + xz/zstd is as small as any codec. The smallest AV1 files are
+  about 850 bytes whatever the content (headers and the frames' fixed costs).
+* At ≤ 0.02 cells the RMS to the cloud changes by at most 1.2 % (bunny, 10000 points,
+  scalar: 0.2004 → 0.2028 cells; 4.7 KB for bunny 40000 scalar, 30× smaller than
+  float32). `cloud_check.py` runs `evaluate` at depth 3 on one file per fit.
+* Warp costs 2.6–4.2× the bytes of scalar at the same change, and at 32³ its fits are
+  at most 10 % closer to the clouds (0.201 vs 0.200 cells for bunny 10000, 0.097 vs
+  0.108 for armadillo 40000): per byte, scalar is the better model at this resolution.
+* Topology. The decoded surfaces were always watertight. Coding adds tiny surface
+  pieces (8 faces of about 94 000 on the bunny) where a face with alternating corner
+  signs connects the other way; storing the signs of G losslessly (590–840 bytes; the
+  `+ signs` rows) does not prevent them, since the vertex signs do not change there.
+  The report shows the pieces next to the sizes instead of requiring them.
+* Tiling the slices into one image is slightly better than the video for AV1 at
+  ≤ 0.02 cells (6.3 KB vs 7.7 KB) and the same at ≤ 0.05. The quality steps of the
+  sweep are coarse (AV1 crf 0, 12, 24, …), so the sizes at a limit are upper bounds.
+* This ffmpeg build (MacPorts, 9.0.2) has x265 in 8 bits only, and x265's lossless mode
+  changed a few values by 1 when B-frames were on; lossless x265 runs use
+  `bframes=0`.
+
+### Against triangle meshes (`mesh_baseline.py`, `compare_page.py`)
+
+The same shapes stored as triangle meshes: the scan simplified by quadric edge collapse
+(pyfqmr) to 125–128 000 triangles (and all of them), stored with Draco (DracoPy,
+compression level 10, 7–16 bits per coordinate). Everything is measured against the scan
+itself, not the point cloud: the meshes, each fit stored exactly, every coded run without
+stored signs (decoded from the saved bitstreams, meshed at depth 2) and each fit's own
+marching-cubes mesh stored with Draco. The measure is the RMS distance both ways, from
+100 000 points spread over each surface, exact point-to-triangle (pymeshlab), in cells.
+
+```bash
+OMP_NUM_THREADS=4 python code/compress/mesh_baseline.py   # → data/compression/mesh_baseline.json, .png (about 35 min)
+OMP_NUM_THREADS=4 python code/compress/compare_page.py    # → data/compression/grid_vs_mesh.html and grid_vs_mesh_files/
+```
+
+`compare_page.py` computes everything the page shows, in Python: the surfaces (each
+fit, and of each fit the runs on its size/distance front, AV1 10-bit tiled at every CRF
+and the run in the table below; every mesh), the distance of each of their vertices to
+the scan, pieces, fronts and the table. Each surface is one Draco file in
+`grid_vs_mesh_files/`, loaded when it is shown, so the page opens from disk. Pick A and B
+(a mesh by triangles and bits, a grid by points, model and coding, the exact grid or the
+scan) and see their numbers, the size-against-distance chart and the two surfaces
+coloured by distance to the scan. Large triangles are split into smaller flat ones for
+the colours, since a coarse mesh's error is inside its triangles. torch must be imported
+before pymeshlab, or torch crashes (two OpenMP runtimes).
+
+For each fit: its distance to the scan, the smallest coded run within 10 % of it, and
+the smallest mesh at the same distance (bytes):
+
+| fit | fit (cells) | smallest video | smallest mesh | video ÷ mesh |
+|---|---|---|---|---|
+| bunny 2500 scalar | 0.234 | 1 617 | 821 (499 triangles, 7 bits) | 1.97 |
+| bunny 10000 scalar | 0.095 | 2 833 | 1 320 (999, 7) | 2.15 |
+| bunny 40000 scalar | 0.075 | 3 216 | 2 144 (1 999, 7) | 1.50 |
+| armadillo 2500 scalar | 0.357 | 638 | 441 (250, 7) | 1.45 |
+| armadillo 10000 scalar | 0.099 | 2 647 | 1 150 (1 000, 7) | 2.30 |
+| armadillo 40000 scalar | 0.080 | 2 889 | 1 914 (2 000, 7) | 1.51 |
+| bunny 2500 / 10000 / 40000 warp | 0.216 / 0.089 / 0.072 | 12 370 / 15 315 / 14 951 | 821 / 1 583 / 2 144 | 15.1 / 9.7 / 7.0 |
+| armadillo 2500 / 10000 / 40000 warp | 0.321 / 0.089 / 0.063 | 7 951 / 12 793 / 9 133 | 441 / 1 914 / 2 342 | 18.0 / 6.7 / 3.9 |
+
+* At the accuracy of the 32³ fits a simplified mesh with Draco is smaller: 1.5–2.3×
+  for the scalar grids, 3.9–18× for warp. Only on the bunny, between 804 and 1 217
+  bytes, is a scalar grid closer to the scan than any mesh of that size: about the
+  smallest AV1 file, against meshes of at most 499 triangles.
+* The grids stop at their fit: 0.062–0.079 cells at best (40 000 points; 0.2–0.3 % of
+  the height). A mesh gets there with 2 000–4 000 triangles in 2.1–4.1 KB and keeps
+  going: 0.01 cells at 34 KB (bunny) and 60 KB (armadillo).
+* A fit's own mesh (about 65 000–95 000 triangles) stored with Draco takes 24–45 KB at
+  the same distance, 9–53× the scalar grid as video and 2–4× the warp grid. The grid
+  stores that surface well; the surface just has far more triangles than the shape needs.
+* Against the scan the fits are 0.06–0.36 cells off, against their clouds 0.10–0.46:
+  the cloud numbers include the nearest-point floor. The bunny scan has holes in its
+  base, which the closed grid surfaces cover; that adds to their surface → scan side.
+* The meshes are simplified from the whole scan (35 000 and 173 000 vertices), the grids
+  were fitted to 2 500–40 000 points, so this compares storage at equal accuracy, not
+  reconstruction from a cloud; and only 32³ grids.

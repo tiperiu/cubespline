@@ -1,0 +1,1112 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grid Video Viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Template for code/compress/viewer_page.py, which fills in the data. Same notebook look as the
+   Stanford benchmark page: the choice of fit and coding first, then size against surface change
+   next to the two surfaces, then the frames the codec saw, then every run in a table. */
+:root {
+  --bg: #f4f6f8; --surface: #fcfcfd; --ink: #0f1217; --ink-2: #4a505a; --muted: #7f8692;
+  --grid: #e2e5ea; --axis: #c3c8d0; --sel: #e6eefa; --hover: #eef1f5; --focus: #2a78d6;
+  --c-av1: #2a78d6; --c-x264: #eb6834; --c-x265: #1baf7a; --c-ffv1: #eda100; --c-quant: #e87ba4;
+  --mesh: #a9b3c1; --inside: #c8a27c; --critical: #d03b3b; --neg: #2a78d6; --pos: #eb6834; --mid: #e9ecf0;
+  --good-text: #006300; --bad-text: #b42318;
+  --border: rgba(15, 18, 23, 0.10);
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1013; --surface: #16181c; --ink: #eef0f3; --ink-2: #c0c5cd; --muted: #8a909a;
+    --grid: #262a30; --axis: #3a3f47; --sel: #1d2a3c; --hover: #1e2126; --focus: #3987e5;
+    --c-av1: #3987e5; --c-x264: #d95926; --c-x265: #199e70; --c-ffv1: #c98500; --c-quant: #d55181;
+    --mesh: #8792a2; --inside: #a3825f; --critical: #e05252; --neg: #3987e5; --pos: #d95926; --mid: #2a2e35;
+    --good-text: #2fbf4a; --bad-text: #f08a8a;
+    --border: rgba(255, 255, 255, 0.10); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1013; --surface: #16181c; --ink: #eef0f3; --ink-2: #c0c5cd; --muted: #8a909a;
+  --grid: #262a30; --axis: #3a3f47; --sel: #1d2a3c; --hover: #1e2126; --focus: #3987e5;
+  --c-av1: #3987e5; --c-x264: #d95926; --c-x265: #199e70; --c-ffv1: #c98500; --c-quant: #d55181;
+  --mesh: #8792a2; --inside: #a3825f; --critical: #e05252; --neg: #3987e5; --pos: #d95926; --mid: #2a2e35;
+  --good-text: #2fbf4a; --bad-text: #f08a8a;
+  --border: rgba(255, 255, 255, 0.10); color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 24px 40px;
+}
+.wrap { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+h1, h2 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 1.75rem; }
+h2 { font-size: 1.15rem; }
+p { margin: 0; }
+.lede { color: var(--ink-2); max-width: 82ch; margin-top: 6px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.92em; }
+.eyebrow { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; min-width: 0; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 14px; }
+.hint { color: var(--muted); font-size: 0.82rem; }
+.sub { color: var(--muted); font-size: 0.8rem; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: flex-end; }
+.controls + .controls, .fitinfo + .controls { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--grid); }
+.ctl { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.ctl > span { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--axis); border-radius: 7px; overflow: hidden; }
+.seg button { font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--ink-2); padding: 5px 10px; cursor: pointer; border-right: 1px solid var(--axis); }
+.seg button:last-child { border-right: 0; }
+.seg button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--hover); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.seg button:disabled { color: var(--axis); cursor: not-allowed; }
+.seg button:focus-visible, .btn:focus-visible, .pt:focus-visible, tr.run:focus-visible, input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn { font: inherit; font-size: 0.82rem; border: 1px solid var(--axis); background: transparent; color: var(--ink-2); padding: 4px 10px; border-radius: 7px; cursor: pointer; }
+.btn:hover { background: var(--hover); }
+label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 0.84rem; color: var(--ink-2); cursor: pointer; }
+.fitinfo { margin-top: 12px; color: var(--ink-2); font-size: 0.84rem; display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.fitinfo b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* stat tiles */
+.tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+@media (max-width: 980px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tile { border: 1px solid var(--grid); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.tile .k { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.tile .v { font-family: var(--font-display); font-size: 1.45rem; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .v small { font-size: 0.8rem; color: var(--ink-2); font-family: var(--font-body); font-weight: 500; margin-left: 4px; }
+.tile .s { color: var(--ink-2); font-size: 0.78rem; margin-top: 2px; }
+.tile .warn { color: var(--bad-text); }
+.tile .lr { display: flex; align-items: baseline; gap: 6px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.tile .lr .side { font-size: 0.68rem; font-weight: 600; color: var(--muted); width: 3.8em; flex: none; text-transform: uppercase; letter-spacing: 0.05em; }
+.tile .lr b { font-family: var(--font-display); font-size: 1.15rem; font-weight: 600; }
+.tile .lr small { font-size: 0.76rem; color: var(--ink-2); }
+.pinline { margin-top: 6px; font-size: 0.84rem; color: var(--ink-2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pinline b { color: var(--ink); font-weight: 600; }
+.tag { font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: var(--ink-2); border: 1px dashed var(--ink-2); border-radius: 4px; padding: 0 5px; margin-left: 6px; }
+.setup { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 16px; align-items: start; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--grid); }
+.setup .side { font-family: var(--font-display); font-weight: 600; font-size: 0.95rem; padding-top: 18px; min-width: 44px; }
+.setup .row { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-end; min-width: 0; }
+.setup .row + .side, .setup .row + .side + .row { border-top: 1px dashed var(--grid); padding-top: 12px; }
+.setup .row + .side { padding-top: 30px; }
+.setup .ctl { min-width: 0; max-width: 100%; }
+@media (max-width: 560px) { .setup { grid-template-columns: minmax(0, 1fr); } .setup .side, .setup .row + .side { padding-top: 12px; } .setup .row + .side + .row { border-top: 0; padding-top: 0; } }
+.runname { margin-top: 14px; font-family: var(--font-mono); font-size: 0.84rem; color: var(--ink); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+
+/* chart + viewer */
+.main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 20px; align-items: start; }
+@media (max-width: 1080px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.sticky { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); }
+@media (max-width: 1080px) { .sticky { position: static; } }
+#chart svg, #bars svg { display: block; width: 100%; overflow: visible; }
+#chart text, #bars text { font-family: var(--font-body); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ring { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--muted); display: inline-block; }
+.dash { width: 18px; height: 0; border-top: 2px dashed var(--ink-2); display: inline-block; }
+.subhead { font-family: var(--font-display); font-weight: 600; font-size: 0.95rem; margin: 18px 0 6px; padding-top: 14px; border-top: 1px solid var(--grid); }
+
+.viewer-box { position: relative; border-radius: 8px; overflow: hidden; border: 1px solid var(--grid); background: var(--surface); touch-action: none; }
+#gl { display: block; width: 100%; }
+.pane-label { position: absolute; padding: 8px 10px; font-size: 0.8rem; pointer-events: none; max-width: 48%; }
+.pane-label .t { font-weight: 600; color: var(--ink); }
+.pane-label .s { color: var(--ink-2); font-family: var(--font-mono); font-size: 0.72rem; margin-top: 2px; }
+.pane-label .warn { color: var(--bad-text); font-size: 0.76rem; font-weight: 500; }
+.viewer-bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-top: 10px; }
+.viewer-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.78rem; color: var(--ink-2); align-items: center; }
+.viewer-legend i { width: 12px; height: 8px; display: inline-block; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.rampbar { display: inline-flex; height: 9px; width: 120px; border-radius: 3px; overflow: hidden; vertical-align: middle; margin: 0 6px; }
+.rampbar span { flex: 1; }
+.loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 0.85rem; pointer-events: none; background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.distnote { color: var(--ink-2); font-size: 0.78rem; margin-top: 8px; font-variant-numeric: tabular-nums; }
+
+/* frames */
+.frames { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
+@media (max-width: 760px) { .frames { grid-template-columns: minmax(0, 1fr); } }
+.frames figure { margin: 0; min-width: 0; }
+.frames canvas { width: 100%; max-width: 420px; image-rendering: pixelated; display: block; border-radius: 6px; border: 1px solid var(--grid); background: var(--bg); }
+.frames figcaption { font-size: 0.8rem; color: var(--ink-2); margin-top: 6px; }
+.frames figcaption b { color: var(--ink); font-weight: 600; }
+.framebar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 14px; }
+.framebar input[type=range] { width: min(420px, 60vw); accent-color: var(--ink); }
+.scalebar { display: inline-flex; height: 9px; width: 110px; border-radius: 3px; vertical-align: middle; margin: 0 6px; }
+
+/* table */
+.tablewrap { overflow: auto; border: 1px solid var(--grid); border-radius: 8px; max-height: 460px; }
+table { border-collapse: separate; border-spacing: 0; font-size: 0.78rem; width: 100%; }
+th, td { padding: 6px 10px; text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+thead th { position: sticky; top: 0; font-weight: 600; color: var(--ink-2); background: var(--surface); border-bottom: 1px solid var(--grid); z-index: 1; }
+td { font-family: var(--font-mono); font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--grid); }
+td:first-child { font-family: var(--font-body); }
+tr.run { cursor: pointer; }
+tr.run:hover td { background: var(--hover); }
+tr.run.on td { background: var(--sel); }
+td .warn { color: var(--bad-text); }
+
+#tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14); border-radius: 8px; padding: 9px 11px; font-size: 0.78rem; max-width: 340px; }
+#tip .h { font-weight: 600; margin-bottom: 5px; display: flex; align-items: center; gap: 6px; }
+#tip table { font-size: 0.76rem; width: auto; }
+#tip td { text-align: left; padding: 1px 10px 1px 0; border: 0; }
+#tip td:first-child { color: var(--ink-2); }
+footer { color: var(--muted); font-size: 0.8rem; max-width: 110ch; display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 560px) { h1 { font-size: 1.4rem; } .panel { padding: 14px; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">cubespline · grids as video</div>
+    <h1>Grid Video Viewer</h1>
+    <p class="lede">Each 32³ fit of the bunny and the armadillo against the same grid after it went through a video
+      codec: the grid's z-slices are the frames (one channel for the scalar model, four for warp). Pick a fit and a way
+      of coding it; the page rebuilds both surfaces from the grid values, with the same marching cubes as the Python
+      code, and shows how many bytes the coded grid takes and how far its surface moved.</p>
+  </header>
+
+  <section class="panel" aria-labelledby="h-pick">
+    <div class="panel-head">
+      <h2 id="h-pick">Fit, and the two codings to compare</h2>
+      <span class="hint">Unavailable combinations are greyed out. CRF (AV1) and QP (x264, x265): 0 is lossless, higher is smaller.</span>
+    </div>
+    <div class="controls">
+      <div class="ctl"><span>Shape</span><div class="seg" id="c-shape"></div></div>
+      <div class="ctl"><span>Points in the cloud</span><div class="seg" id="c-n"></div></div>
+      <div class="ctl"><span>Model</span><div class="seg" id="c-model"></div></div>
+    </div>
+    <div class="fitinfo" id="fitinfo"></div>
+    <div class="setup">
+      <div class="side">Left</div><div class="row" id="setupL"></div>
+      <div class="side">Right</div><div class="row" id="setupR"></div>
+    </div>
+    <div class="runname" id="runname"></div>
+    <div class="pinline" id="pinline" hidden></div>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <div class="main">
+    <section class="panel" aria-labelledby="h-chart">
+      <div class="panel-head">
+        <h2 id="h-chart">Size against surface change</h2>
+        <span class="hint">Every run of this fit. Click a point to show it on the right; shift-click to show it on the left.</span>
+      </div>
+      <div class="legend" id="legend" style="margin-bottom:8px"></div>
+      <div id="chart"></div>
+      <div class="subhead">Bytes for this fit</div>
+      <div id="bars"></div>
+    </section>
+
+    <section class="panel sticky" aria-labelledby="h-view">
+      <div class="panel-head">
+        <h2 id="h-view">Original and decoded surfaces</h2>
+        <span class="hint">Drag to turn, scroll or pinch to zoom.</span>
+      </div>
+      <div class="viewer-box" id="vbox">
+        <canvas id="gl" aria-label="3D view: the fit's surface and the decoded surface"></canvas>
+        <div class="pane-label" id="labA"></div>
+        <div class="pane-label" id="labB"></div>
+        <div class="loading" id="loading">Loading…</div>
+      </div>
+      <div class="viewer-bar">
+        <button class="btn" id="swapBtn" type="button">Swap left and right</button>
+      </div>
+      <div class="viewer-bar">
+        <div class="ctl"><span>Colour</span><div class="seg" id="c-color"></div></div>
+        <div class="ctl" id="cap-ctl"><span>Colour scale up to</span><div class="seg" id="c-cap"></div></div>
+        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap">
+          <label class="check"><input type="checkbox" id="c-plane"> frame in 3D</label>
+          <button class="btn" id="resetView" type="button">Reset view</button>
+        </div>
+      </div>
+      <div class="viewer-legend" id="vlegend" style="margin-top:10px"></div>
+      <div class="distnote" id="distnote"></div>
+    </section>
+  </div>
+
+  <section class="panel" aria-labelledby="h-frames">
+    <div class="panel-head">
+      <h2 id="h-frames">The video</h2>
+      <span class="hint" id="framehint"></span>
+    </div>
+    <div class="controls">
+      <div class="ctl" id="chan-ctl"><span>Channel</span><div class="seg" id="c-chan"></div></div>
+    </div>
+    <div class="framebar" id="framebar">
+      <button class="btn" id="play" type="button">Play</button>
+      <input type="range" id="frame" min="0" max="32" value="16" aria-label="Frame">
+      <span class="sub" id="framelabel"></span>
+    </div>
+    <div class="frames">
+      <figure><canvas id="fr-in"></canvas><figcaption id="cap-in"></figcaption></figure>
+      <figure><canvas id="fr-out"></canvas><figcaption id="cap-out"></figcaption></figure>
+      <figure><canvas id="fr-diff"></canvas><figcaption id="cap-diff"></figcaption></figure>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-runs">
+    <div class="panel-head">
+      <h2 id="h-runs">Every run of this fit</h2>
+      <span class="hint">Sorted by size. Click a row to show it on the right; shift-click to show it on the left.</span>
+    </div>
+    <div class="tablewrap"><table id="runs"></table></div>
+  </section>
+
+  <footer id="footer"></footer>
+</div>
+<div id="tip" hidden></div>
+
+<script type="application/json" id="data">/*__DATA__*/null</script>
+<!--__BLOBS__-->
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(() => {
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const FITS = DATA.fits;
+const CI = DATA.corner_ijk, CE = DATA.cube_edges, FC = DATA.face_corners;
+const CASES = new Array(256 * 64).fill(null);
+for (const [k, v] of Object.entries(DATA.cases)) CASES[+k] = Int8Array.from(v);
+
+const CODECS = [["av1", "AV1"], ["x264", "x264"], ["x265", "x265"], ["ffv1", "FFV1"], ["quant", "no codec: quantized + xz/zstd"]];
+const CODEC_NAME = { av1: "AV1", x264: "x264 (H.264)", x265: "x265 (HEVC)", ffv1: "FFV1", quant: "quantized + xz/zstd" };
+const FRAMES = [["z", "slices along z"], ["y", "along y"], ["x", "along x"], ["tiled", "all slices in one image"], ["values", "values as an array"]];
+const BAND = [["band", "clamped (band)"], ["raw", "kept"]];
+const ORDER = { codec: CODECS.map(c => c[0]), frames: FRAMES.map(f => f[0]), band: BAND.map(b => b[0]) };
+const SHAPES = ["bunny", "armadillo"], SIZES = [2500, 10000, 40000];
+const RAMP = ["#cde2fb", "#b7d3f6", "#9ec5f4", "#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6", "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"];
+const CAPS = [0.01, 0.03, 0.1, 0.3];
+const state = { shape: "bunny", n: 10000, model: "scalar", codec: "av1", bits: 10, frames: "tiled", band: "band", q: 24,
+  leftMode: "run", L: { codec: "av1", bits: 10, frames: "tiled", band: "band", q: 48, signs: false }, signs: false, color: "dist", cap: 0.1, chan: "G", frame: 16, plane: false };
+
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.body).getPropertyValue(name).trim();
+const kpts = n => (n >= 1000 ? `${n / 1000}k` : String(n));
+const B = n => `${Math.round(n).toLocaleString("en")} B`;
+const cells = v => v == null || !isFinite(v) ? "–" : v === 0 ? "0" : v < 1e-9 ? "0 (same mesh)" : v >= 0.01 ? v.toFixed(3) : v >= 1e-4 ? v.toFixed(4) : v.toExponential(1);
+const NS = "http://www.w3.org/2000/svg";
+const mk = (parent, tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+
+/* ---------- fits and runs ---------- */
+for (const f of FITS) {
+  const cloud = f.name.split(":")[0];
+  f.shape = cloud.split("_")[0]; f.n = +cloud.split("_")[1];
+  f.keys = f.model === "warp" ? ["G", "D"] : ["G"];
+  f.base = {}; f.runs = [];
+  f.rows.forEach((r, i) => {
+    if (r.kind && r.kind !== "quantized+xz") { f.base[r.kind] = r; return; }
+    const u = { i, r, codec: r.codec || "quant", bits: r.bits, frames: r.codec ? (r.layout === "mosaic" ? "tiled" : r.axis) : "values",
+      band: r.band ? "band" : "raw", q: r.q ?? 0, signs: !!r.signs };
+    u.key = [u.codec, u.bits, u.frames, u.band, u.q].join("|");
+    f.runs.push(u);
+  });
+  const plain = new Map(f.runs.filter(u => !u.signs).map(u => [u.key, u]));
+  for (const u of f.runs) u.plain = plain.get(u.key);
+  f.float32 = f.base["float32"].bytes;
+}
+const FIT = () => FITS.find(f => f.shape === state.shape && f.n === state.n && f.model === state.model);
+const qName = u => u.codec === "av1" ? `CRF ${u.q}` : u.codec === "x264" || u.codec === "x265" ? `QP ${u.q}` : u.codec === "ffv1" ? "lossless" : "";
+const lossless = u => (u.codec !== "quant" && u.q === 0) || u.codec === "ffv1";
+function runName(u, short = false) {
+  const parts = [`${short ? CODECS.find(c => c[0] === u.codec)[1].replace("no codec: ", "") : CODEC_NAME[u.codec]} ${u.bits}-bit`];
+  if (u.frames !== "z" && u.frames !== "values") parts.push(FRAMES.find(f => f[0] === u.frames)[1]);
+  if (u.band === "raw") parts.push("not clamped");
+  const q = qName(u); if (q && u.codec !== "ffv1") parts.push(q + (u.q === 0 ? " (lossless)" : ""));
+  if (u.signs) parts.push("+ signs");
+  return parts.join(", ");
+}
+function shortName(u) {                  // for tight spots: "AV1 10-bit tiled CRF 24"
+  const fr = { z: "", y: " y frames", x: " x frames", tiled: " tiled", values: "" }[u.frames];
+  const q = u.codec === "ffv1" ? " lossless" : qName(u) ? " " + qName(u) : "";
+  const head = u.codec === "quant" ? `quantized ${u.bits}-bit + xz` : `${CODECS.find(c => c[0] === u.codec)[1]} ${u.bits}-bit`;
+  return `${head}${fr}${u.band === "raw" ? " no band" : ""}${q}${u.signs ? " + signs" : ""}`;
+}
+const changed = (f, r) => r.pieces !== f.base["band float32+xz"].pieces || !r.watertight;
+
+// A selection (codec, bits, frames, band, q, signs): the right one is in `state` itself, the left one in state.L.
+function candidates(sel, level) {         // runs matching the choices before `level` (codec, bits, frames, band)
+  const props = ["codec", "bits", "frames", "band"].slice(0, level);
+  return FIT().runs.filter(u => u.signs === sel.signs && props.every(p => u[p] === sel[p]));
+}
+function snap(sel) {                      // the run closest to the selection (and the selection set to it)
+  let L = FIT().runs.filter(u => u.signs === sel.signs);
+  for (const prop of ["codec", "bits", "frames", "band"]) {
+    let M = L.filter(u => u[prop] === sel[prop]);
+    if (!M.length) {
+      const vals = [...new Set(L.map(u => u[prop]))];
+      sel[prop] = prop === "bits" ? vals.sort((a, b) => Math.abs(a - sel.bits) - Math.abs(b - sel.bits) || b - a)[0]
+        : ORDER[prop].find(x => vals.includes(x));
+      M = L.filter(u => u[prop] === sel[prop]);
+    }
+    L = M;
+  }
+  L.sort((a, b) => Math.abs(a.q - sel.q) - Math.abs(b.q - sel.q) || a.q - b.q);
+  sel.q = L[0].q;
+  return L[0];
+}
+let RUN = null, LRUN = null;
+const LEFT = () => LRUN;                  // the run on the left, or null for the fit
+const select = (sel, u) => Object.assign(sel, { codec: u.codec, bits: u.bits, frames: u.frames, band: u.band, q: u.q, signs: u.signs });
+function pinRun(u) { select(state.L, u); state.leftMode = "run"; update(); }
+function pickRun(u) { select(state, u); update(); }
+
+/* ---------- controls ---------- */
+function seg(el, items, current, onPick, disabled = () => false) {
+  el.innerHTML = "";
+  for (const [value, label] of items) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = label;
+    b.setAttribute("aria-pressed", String(String(value) === String(current)));
+    b.disabled = disabled(value);
+    b.addEventListener("click", () => onPick(value));
+    el.appendChild(b);
+  }
+  el.setAttribute("role", "group");
+}
+function renderControls() {
+  const set = (k, v) => { state[k] = v; update(); };
+  seg($("c-shape"), SHAPES.map(s => [s, s]), state.shape, v => set("shape", v));
+  seg($("c-n"), SIZES.map(n => [n, kpts(n)]), state.n, v => set("n", +v));
+  seg($("c-model"), [["scalar", "scalar"], ["warp", "warp"]], state.model, v => set("model", v));
+  setupRow($("setupL"), state.L, true);
+  setupRow($("setupR"), state, false);
+  seg($("c-color"), [["plain", "plain"], ["dist", "distance to the other surface"]], state.color, v => { state.color = v; renderViewer(); });
+  seg($("c-cap"), CAPS.map(c => [c, `${c} cells`]), state.cap, v => { state.cap = +v; renderViewer(); });
+  $("cap-ctl").hidden = state.color !== "dist";
+  const f = FIT();
+  seg($("c-chan"), f.keys.flatMap(k => k === "G" ? [["G", "G"]] : [["Dx", "D x"], ["Dy", "D y"], ["Dz", "D z"]]), state.chan, v => { state.chan = v; renderControls(); renderFrames(); });
+  $("chan-ctl").hidden = f.model !== "warp";
+}
+function setupRow(host, sel, isLeft) {
+  host.innerHTML = "";
+  const ctl = (label, el) => { const d = document.createElement("div"); d.className = "ctl"; const l = document.createElement("span"); l.textContent = label; d.append(l, el); host.appendChild(d); };
+  const segEl = (items, cur, pick, dis) => { const e = document.createElement("div"); e.className = "seg"; seg(e, items, cur, pick, dis); return e; };
+  const set = (k, v) => { sel[k] = v; update(); };
+  if (isLeft) ctl("Show", segEl([["fit", "the fit"], ["run", "a coded run"]], state.leftMode, v => { state.leftMode = v; update(); }));
+  if (isLeft && state.leftMode === "fit") {
+    const note = document.createElement("span"); note.className = "sub"; note.style.paddingBottom = "6px";
+    note.textContent = `the grid as fitted: ${B(FIT().float32)} as float32, the reference for every coded run`;
+    host.appendChild(note); return;
+  }
+  const avail = (level, prop) => v => !candidates(sel, level).some(u => u[prop] === v);
+  ctl("Codec", segEl(CODECS.map(([c, l]) => [c, c === "quant" ? "none: quantized + xz" : l]), sel.codec, v => set("codec", v), avail(0, "codec")));
+  const bits = [...new Set(FIT().runs.map(u => u.bits))].sort((a, b) => a - b);
+  ctl("Bits", segEl(bits.map(b => [b, String(b)]), sel.bits, v => set("bits", +v), avail(1, "bits")));
+  const fr = FRAMES.filter(([v]) => candidates(sel, 2).some(u => u.frames === v) || (sel.codec !== "quant" && v !== "values"));
+  ctl("Frames", segEl(fr, sel.frames, v => set("frames", v), avail(2, "frames")));
+  ctl("Outside the band", segEl(BAND, sel.band, v => set("band", v), avail(3, "band")));
+  const qs = candidates(sel, 4).sort((a, b) => a.q - b.q);
+  ctl(sel.codec === "av1" ? "Quality (CRF)" : sel.codec === "quant" || sel.codec === "ffv1" ? "Quality" : "Quality (QP)",
+    segEl(qs.map(u => [u.q, sel.codec === "ffv1" ? "lossless" : sel.codec === "quant" ? "–" : String(u.q)]), sel.q, v => set("q", +v)));
+  const lab = document.createElement("label"); lab.className = "check"; lab.style.paddingBottom = "6px";
+  const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = sel.signs;
+  cb.addEventListener("change", () => set("signs", cb.checked));
+  lab.append(cb, " store the signs too");
+  ctl("Signs", lab);
+}
+$("swapBtn").addEventListener("click", () => {
+  if (state.leftMode !== "run") { select(state.L, RUN); state.leftMode = "run"; update(); return; }
+  const l = { ...state.L }; select(state.L, RUN); select(state, l); update();
+});
+$("c-plane").addEventListener("change", e => { state.plane = e.target.checked; renderViewer(); });
+
+/* ---------- tooltip ---------- */
+const tip = $("tip");
+function showTip(html, ev) {
+  tip.innerHTML = html; tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+  tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${Math.max(8, y)}px`;
+}
+const hideTip = () => { tip.hidden = true; };
+function runRows(f, u) {
+  const r = u.r, rows = [["size", `${B(r.bytes)} · ${(f.float32 / r.bytes).toFixed(1)}× smaller than float32`]];
+  if (r.bytes_parts && r.bytes_parts.D != null) rows.push(["of which", `G ${B(r.bytes_parts.G)} + D ${B(r.bytes_parts.D)}`]);
+  if (u.signs) rows.push(["of which signs", B(f.sign_bytes)]);
+  rows.push(["RMS surface change", `${cells(r.rms_cells)} cells`], ["max surface change", `${cells(r.max_cells)} cells`],
+    ["pieces", `${f.base["band float32+xz"].pieces} → ${r.pieces}`], ["closed", r.watertight ? "yes" : "no"]);
+  if (u.signs) rows.push(["signs that flipped", String(r.flipped)]);
+  return rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
+}
+
+/* ---------- fit info and tiles ---------- */
+function renderInfo() {
+  const f = FIT(), e = f.fit_error;
+  const nv = f.dims.map(d => d + 1).join(" × ");
+  $("fitinfo").innerHTML = `<span><b>${f.values.toLocaleString("en")}</b> numbers (${f.model === "warp" ? `G and D at ${nv} vertices` : `G at ${nv} vertices`})</span>
+    <span>band: <b>${(100 * f.band_G).toFixed(0)} %</b> of G${f.band_D != null ? `, <b>${(100 * f.band_D).toFixed(0)} %</b> of D` : ""}; elsewhere G is clamped to ±${f.T.toFixed(3)} (max |G| ${f.max_abs_G.toFixed(2)})</span>
+    <span>mesh at depth ${f.depth}: <b>${f.faces.toLocaleString("en")}</b> faces, <b>${f.base["band float32+xz"].pieces}</b> piece${f.base["band float32+xz"].pieces > 1 ? "s" : ""}</span>
+    <span>fit to the cloud: RMS <b>${cells(e.rms_in_cells)}</b> cells</span>`;
+}
+function renderTiles() {
+  const f = FIT(), u = RUN, r = u.r, p0 = f.base["band float32+xz"].pieces, cc = f.cloud_check;
+  const uL = LEFT();
+  const dot = v => `<span class="dot" style="background:${css(`--c-${v.codec}`)}"></span>`;
+  $("runname").innerHTML = uL ? `<span>Left:</span>${dot(uL)}<span>${runName(uL)}</span><span style="color:var(--muted)">vs</span><span>Right:</span>${dot(u)}<span>${runName(u)}</span>`
+    : `${dot(u)}${runName(u)}`;
+  $("pinline").hidden = !uL;
+  if (uL) $("pinline").innerHTML = `<span>Right is <b>${(u.r.bytes / uL.r.bytes).toFixed(2)}×</b> the size of left, with <b>${(u.r.rms_cells / Math.max(uL.r.rms_cells, 1e-12)).toFixed(2)}×</b> its surface change from the fit.</span>`;
+  const lrTile = (k, fmt, s, warn) => `<div class="tile"><div class="k">${k}</div>`
+    + [["left", uL], ["right", u]].map(([side, v]) => `<div class="lr${warn && warn(v) ? " warn" : ""}"><span class="side">${side}</span>${fmt(v)}</div>`).join("")
+    + `<div class="s">${s}</div></div>`;
+  const tile = (k, v, s, warn) => `<div class="tile"><div class="k">${k}</div><div class="v${warn ? " warn" : ""}">${v}</div><div class="s">${s}</div></div>`;
+  const parts = r.bytes_parts && r.bytes_parts.D != null ? `G ${B(r.bytes_parts.G)} + D ${B(r.bytes_parts.D)}${u.signs ? ` + signs ${B(f.sign_bytes)}` : ""}`
+    : u.signs ? `${B(r.bytes - f.sign_bytes)} + signs ${B(f.sign_bytes)}` : `float32: ${B(f.float32)}`;
+  let cloud = `fit: ${cells(f.fit_error.rms_in_cells)} cells`, cloudSub = "the cloud check ran on one run per fit";
+  if (cc && !u.signs && cc.method === `${u.codec} ${u.bits}b q${u.q}` && cc.bytes === r.bytes) {
+    cloud = `${cells(cc.orig.rms_in_cells)} → ${cells(cc.decoded.rms_in_cells)}`; cloudSub = "RMS to the cloud in cells, at depth 3";
+  }
+  const bad = v => v.r.pieces !== p0 || !v.r.watertight;
+  if (uL) { $("tiles").innerHTML = [
+    lrTile("Size", v => `<b>${B(v.r.bytes)}</b><small>${(f.float32 / v.r.bytes).toFixed(1)}× smaller</small>`, `float32: ${B(f.float32)}`),
+    lrTile("Surface change, RMS", v => `<b>${cells(v.r.rms_cells)}</b><small>cells</small>`, "from the fit, both ways"),
+    lrTile("Largest change", v => `<b>${cells(v.r.max_cells)}</b><small>cells</small>`, `one cell = ${f.h.toFixed(4)} units`),
+    lrTile("Pieces", v => `<b>${p0} → ${v.r.pieces}</b><small>${v.r.watertight ? "closed" : "not closed"}</small>`, "extra pieces are marked red", bad),
+    tile("Error to the cloud", `fit: ${cells(f.fit_error.rms_in_cells)} cells`, "the fit's RMS to its cloud (checked after decoding for one run per fit)"),
+  ].join(""); return; }
+  $("tiles").innerHTML = [
+    tile("Size", `${B(r.bytes)}<small>${(f.float32 / r.bytes).toFixed(1)}× smaller</small>`, parts),
+    tile("Surface change, RMS", `${cells(r.rms_cells)}<small>cells</small>`, `both ways, 4000 samples each`),
+    tile("Largest change", `${cells(r.max_cells)}<small>cells</small>`, `one cell = ${f.h.toFixed(4)} units`),
+    tile("Pieces", `${p0} → ${r.pieces}`, r.watertight ? (r.pieces > p0 ? "closed; extra pieces are marked red" : "closed") : "not closed", r.pieces !== p0 || !r.watertight),
+    tile("Error to the cloud", cloud, cloudSub),
+  ].join("");
+}
+
+/* ---------- chart: size against surface change ---------- */
+function niceTicks(lo, hi) {
+  const out = [];
+  for (let k = Math.floor(Math.log10(lo)) - 1; k <= Math.ceil(Math.log10(hi)) + 1; k++)
+    for (const m of [1, 2, 5]) { const v = m * 10 ** k; if (v >= lo * 0.999 && v <= hi * 1.001) out.push(v); }
+  return out.length > 8 ? out.filter(v => /^1/.test(v.toExponential())) : out;
+}
+const tickB = v => v >= 1e6 ? `${v / 1e6} MB` : v >= 1000 ? `${v / 1000} KB` : `${v} B`;
+const tickC = v => (v >= 0.001 && v < 100 ? String(+v.toPrecision(1)) : v.toExponential(0));
+function renderChart() {
+  const f = FIT(), host = $("chart");
+  const runs = f.runs.filter(u => u.signs === state.signs);
+  const exact = [["float32", "float32"], ["float32+xz", "float32 + xz/zstd"], ["band float32+xz", "band, float32 + xz/zstd"]].map(([k, l]) => ({ label: l, bytes: f.base[k].bytes }));
+  const W = Math.max(300, host.clientWidth), H = 360, L = 50, R = 12, T = 12, laneH = 30, Bm = 40;
+  const xs = [...runs.map(u => u.r.bytes), ...exact.map(e => e.bytes)];
+  const xlo = Math.min(...xs) / 1.25, xhi = Math.max(...xs) * 1.25;
+  const ys = runs.map(u => u.r.rms_cells).filter(v => v > 1e-9).concat([f.fit_error.rms_in_cells || 0.1]);
+  const ylo = Math.min(...ys) / 1.6, yhi = Math.max(...ys) * 1.6;
+  const plotB = H - Bm - laneH;
+  const X = v => L + (Math.log10(v) - Math.log10(xlo)) / (Math.log10(xhi) - Math.log10(xlo)) * (W - L - R);
+  const Y = v => v < 1e-9 ? plotB + laneH / 2 + 4 : T + (1 - (Math.log10(v) - Math.log10(ylo)) / (Math.log10(yhi) - Math.log10(ylo))) * (plotB - T);
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "File size against RMS surface change for every run of this fit");
+  for (const t of niceTicks(ylo, yhi)) {
+    mk(svg, "line", { x1: L, x2: W - R, y1: Y(t), y2: Y(t), stroke: css("--grid"), "stroke-width": 1 });
+    mk(svg, "text", { x: L - 6, y: Y(t) + 4, "text-anchor": "end", "font-size": 11, fill: css("--muted") }).textContent = tickC(t);
+  }
+  for (const t of niceTicks(xlo, xhi)) {
+    mk(svg, "line", { x1: X(t), x2: X(t), y1: T, y2: plotB + laneH, stroke: css("--grid"), "stroke-width": 1 });
+    mk(svg, "text", { x: X(t), y: plotB + laneH + 16, "text-anchor": "middle", "font-size": 11, fill: css("--muted") }).textContent = tickB(t);
+  }
+  mk(svg, "rect", { x: L, y: plotB + 6, width: W - L - R, height: laneH - 6, fill: css("--bg"), rx: 4 });
+  mk(svg, "text", { x: L + 6, y: plotB + laneH / 2 + 8, "font-size": 10.5, fill: css("--muted") }).textContent = "same mesh";
+  mk(svg, "text", { x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle", "font-size": 11, fill: css("--muted") }).textContent = "file size (log scale)";
+  const yl = mk(svg, "text", { x: 12, y: (T + plotB) / 2, "text-anchor": "middle", "font-size": 11, fill: css("--muted"), transform: `rotate(-90 12 ${(T + plotB) / 2})` });
+  yl.textContent = "RMS surface change, cells (log)";
+  // the fit's own error to the cloud, for scale
+  const fe = f.fit_error.rms_in_cells;
+  if (fe > ylo && fe < yhi) {
+    mk(svg, "line", { x1: L, x2: W - R, y1: Y(fe), y2: Y(fe), stroke: css("--ink-2"), "stroke-width": 1.5, "stroke-dasharray": "5 3" });
+    mk(svg, "text", { x: W - R - 4, y: Y(fe) - 5, "text-anchor": "end", "font-size": 10.5, fill: css("--ink-2") }).textContent = "the fit's error to the cloud";
+  }
+  const dotAt = (parent, x, y, color, hollow, r) => {
+    mk(parent, "circle", { cx: x, cy: y, r: r + 2, fill: css("--surface") });
+    mk(parent, "circle", { cx: x, cy: y, r: hollow ? r - 0.5 : r, fill: hollow ? css("--surface") : color, stroke: color, "stroke-width": hollow ? 2 : 0 });
+  };
+  for (const e of exact) {
+    const g = mk(svg, "g", {});
+    dotAt(g, X(e.bytes), Y(0), css("--ink-2"), false, 3.5);
+    g.addEventListener("mousemove", ev => showTip(`<div class="h">${e.label}</div><table><tr><td>size</td><td>${B(e.bytes)}</td></tr><tr><td>surface</td><td>the same mesh as the fit</td></tr></table>`, ev));
+    g.addEventListener("mouseleave", hideTip);
+  }
+  // context: every run, then the current series on top
+  const same = u => u.codec === RUN.codec && u.bits === RUN.bits && u.frames === RUN.frames && u.band === RUN.band;
+  const series = runs.filter(same).sort((a, b) => a.r.bytes - b.r.bytes);
+  for (const u of runs.filter(u => !same(u))) {
+    const g = mk(svg, "g", { class: "pt", tabindex: 0, role: "button", "aria-label": `${runName(u)}: ${B(u.r.bytes)}, ${cells(u.r.rms_cells)} cells`, opacity: 0.55 });
+    mk(g, "circle", { cx: X(u.r.bytes), cy: Y(u.r.rms_cells), r: 8, fill: "transparent" });
+    dotAt(g, X(u.r.bytes), Y(u.r.rms_cells), css(`--c-${u.codec}`), changed(f, u.r), 3.2);
+    hook(g, f, u);
+  }
+  if (series.length > 1) mk(svg, "polyline", { points: series.map(u => `${X(u.r.bytes)},${Y(u.r.rms_cells)}`).join(" "), fill: "none",
+    stroke: css(`--c-${RUN.codec}`), "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
+  for (const u of series) {
+    const g = mk(svg, "g", { class: "pt", tabindex: 0, role: "button", "aria-label": `${runName(u)}: ${B(u.r.bytes)}, ${cells(u.r.rms_cells)} cells` });
+    mk(g, "circle", { cx: X(u.r.bytes), cy: Y(u.r.rms_cells), r: 10, fill: "transparent" });
+    if (u === RUN) mk(g, "circle", { cx: X(u.r.bytes), cy: Y(u.r.rms_cells), r: 9, fill: "none", stroke: css("--ink"), "stroke-width": 2 });
+    dotAt(g, X(u.r.bytes), Y(u.r.rms_cells), css(`--c-${u.codec}`), changed(f, u.r), 5);
+    hook(g, f, u);
+  }
+  const pu = LEFT();
+  if (pu && pu.signs === state.signs) {
+    const x = X(pu.r.bytes), y = Y(pu.r.rms_cells);
+    mk(svg, "circle", { cx: x, cy: y, r: 10, fill: "none", stroke: css("--ink-2"), "stroke-width": 1.5, "stroke-dasharray": "3 2" });
+    mk(svg, "text", { x: x - 13, y: y + 4, "text-anchor": "end", "font-size": 10.5, "font-weight": 600, fill: css("--ink-2") }).textContent = "left";
+  }
+  const lab = [LEFT() ? "right" : "", RUN.codec !== "ffv1" ? qName(RUN) : ""].filter(Boolean).join(" · ");
+  if (lab) {
+    const x = X(RUN.r.bytes), y = Y(RUN.r.rms_cells), right = x < W - 90;
+    mk(svg, "text", { x: right ? x + 13 : x - 13, y: y - 9, "text-anchor": right ? "start" : "end", "font-size": 11, "font-weight": 600, fill: css("--ink") }).textContent = lab;
+  }
+  host.innerHTML = ""; host.appendChild(svg);
+  $("legend").innerHTML = CODECS.filter(([c]) => runs.some(u => u.codec === c)).map(([c, l]) => `<span><span class="dot" style="background:${css(`--c-${c}`)}"></span>${c === "quant" ? "quantized + xz/zstd" : l}</span>`).join("")
+    + `<span><span class="dot" style="background:${css("--ink-2")}"></span>float32 / xz, same mesh</span>`
+    + `<span><span class="ring"></span>more pieces than the fit, or not closed</span><span><i class="dash"></i>the fit's error to the cloud</span>`
+    + (LEFT() ? `<span><span class="ring" style="border-style:dashed"></span>the run on the left</span>` : "");
+}
+function hook(g, f, u) {
+  g.addEventListener("mousemove", ev => showTip(`<div class="h"><span class="dot" style="background:${css(`--c-${u.codec}`)}"></span>${runName(u)}</div><table>${runRows(f, u)}</table>`, ev));
+  g.addEventListener("mouseleave", hideTip);
+  g.addEventListener("click", ev => { hideTip(); (ev.shiftKey ? pinRun : pickRun)(u); });
+  g.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); (ev.shiftKey ? pinRun : pickRun)(u); } });
+}
+
+/* ---------- size bars ---------- */
+function renderBars() {
+  const f = FIT(), host = $("bars"), u = RUN;
+  const q8 = f.runs.find(v => v.codec === "quant" && v.bits === 8 && v.band === "band" && !v.signs);
+  const rows = [
+    { label: "float32 (the fit)", bytes: f.float32, color: css("--axis") },
+    { label: "float32 + xz/zstd", bytes: f.base["float32+xz"].bytes, color: css("--axis") },
+    { label: "band clamped, float32 + xz/zstd", bytes: f.base["band float32+xz"].bytes, color: css("--axis"), note: "same mesh" },
+    { label: "band clamped, 8 bits + xz/zstd", bytes: q8.r.bytes, color: css("--axis"), note: `${cells(q8.r.rms_cells)} cells` },
+    ...(LEFT() ? [{ label: `left: ${shortName(LEFT())}`, bytes: LEFT().r.bytes, color: css(`--c-${LEFT().codec}`), note: `${cells(LEFT().r.rms_cells)} cells`, bold: true }] : []),
+    { label: `${LEFT() ? "right" : "this run"}: ${shortName(u)}`, bytes: u.r.bytes, color: css(`--c-${u.codec}`), note: `${cells(u.r.rms_cells)} cells`, bold: true },
+  ];
+  const W = Math.max(300, host.clientWidth), narrow = W < 520, rowH = narrow ? 44 : 26, labW = narrow ? 0 : Math.min(280, W * 0.42), valW = 150;
+  const H = rows.length * rowH + 4, x0 = labW, x1 = W - valW;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Bytes of the fit stored in different ways");
+  rows.forEach((r, i) => {
+    const y = i * rowH + (narrow ? 18 : 4), bw = Math.max(2, (x1 - x0) * r.bytes / f.float32);
+    mk(svg, "text", { x: 0, y: narrow ? y - 5 : y + 13, "font-size": 12, fill: css("--ink"), "font-weight": r.bold ? 600 : 400 }).textContent = r.label;
+    mk(svg, "rect", { x: x0, y, width: bw, height: 16, rx: 3, fill: r.color });
+    const t = mk(svg, "text", { x: x0 + bw + 8, y: y + 13, "font-size": 11.5, fill: css("--ink-2"), "font-family": "JetBrains Mono, ui-monospace, monospace" });
+    t.textContent = `${B(r.bytes)}  ${r.bytes === f.float32 ? "" : `÷${(f.float32 / r.bytes).toFixed(1)}`}`;
+    if (r.note && !narrow) mk(svg, "text", { x: W, y: y + 13, "text-anchor": "end", "font-size": 11, fill: css("--muted") }).textContent = r.note;
+  });
+  host.innerHTML = ""; host.appendChild(svg);
+}
+
+/* ---------- table of runs ---------- */
+function renderTable() {
+  const f = FIT(), runs = f.runs.filter(u => u.signs === state.signs).sort((a, b) => a.r.bytes - b.r.bytes), p0 = f.base["band float32+xz"].pieces;
+  const head = `<thead><tr><th>run</th><th>size</th><th>÷ float32</th><th>RMS change (cells)</th><th>max change (cells)</th><th>pieces</th><th>closed</th>${state.signs ? "<th>flipped signs</th>" : ""}</tr></thead>`;
+  const body = runs.map(u => {
+    const r = u.r, bad = r.pieces !== p0;
+    const isLeft = LEFT() === u;
+    return `<tr class="run${u === RUN ? " on" : ""}" tabindex="0" data-k="${u.key}"><td><span class="dot" style="background:${css(`--c-${u.codec}`)};margin-right:7px"></span>${runName(u, true)}${isLeft ? '<span class="tag">left</span>' : ""}</td>
+      <td>${B(r.bytes)}</td><td>${(f.float32 / r.bytes).toFixed(1)}</td><td>${cells(r.rms_cells)}</td><td>${cells(r.max_cells)}</td>
+      <td>${bad ? `<span class="warn">${r.pieces}</span>` : r.pieces}</td><td>${r.watertight ? "yes" : '<span class="warn">no</span>'}</td>${state.signs ? `<td>${r.flipped}</td>` : ""}</tr>`;
+  }).join("");
+  $("runs").innerHTML = head + `<tbody>${body}</tbody>`;
+}
+$("runs").addEventListener("click", ev => {
+  const tr = ev.target.closest("tr.run"); if (!tr) return;
+  const u = FIT().runs.find(v => v.key === tr.dataset.k && v.signs === state.signs);
+  (ev.shiftKey ? pinRun : pickRun)(u);
+});
+$("runs").addEventListener("keydown", ev => {
+  if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches("tr.run")) {
+    ev.preventDefault();
+    const u = FIT().runs.find(v => v.key === ev.target.dataset.k && v.signs === state.signs);
+    (ev.shiftKey ? pinRun : pickRun)(u);
+  }
+});
+
+/* ---------- data: inflate a fit's blob, decode a run ---------- */
+const blobs = new Map();
+function loadBlob(f) {
+  if (!blobs.has(f.id)) {
+    const p = (async () => {
+      if (typeof DecompressionStream === "undefined") throw new Error("This browser has no DecompressionStream.");
+      const bin = atob(document.getElementById("blob:" + f.id).textContent.trim());
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      return new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer();
+    })();
+    blobs.set(f.id, p);
+    p.catch(() => blobs.delete(f.id));
+    while (blobs.size > 4) blobs.delete(blobs.keys().next().value);
+  }
+  return blobs.get(f.id);
+}
+function arr(f, buf, name) {
+  const [off, dt, n] = f.blob[name];
+  return new ({ f4: Float32Array, u2: Uint16Array, u1: Uint8Array }[dt])(buf, off, n);
+}
+function original(f, buf) {
+  const out = {};
+  for (const k of f.keys) out[k] = Float64Array.from(arr(f, buf, `A/${k}`));
+  return out;
+}
+function decoded(f, buf, u) {
+  const P = u.plain.r, m = 2 ** (u.bits - 1) - 1, out = { ints: {}, refs: {} };
+  for (const k of f.keys) {
+    const ref = arr(f, buf, P.ref[k]), res = P.res && P.res[k] ? arr(f, buf, P.res[k]) : null;
+    const N = ref.length, ints = new Int32Array(N), v = new Float64Array(N), rng = P.range[k];
+    for (let i = 0; i < N; i++) {
+      let q = ref[i];
+      if (res) { const z = res[i] | (res[i + N] << 8); q += (z >>> 1) ^ -(z & 1); }
+      ints[i] = q; v[i] = (q - m - 1) / m * rng;
+    }
+    out[k] = v; out.ints[k] = ints; out.refs[k] = ref;
+  }
+  if (u.signs) {                          // grid_video.run_fit: a value whose sign flipped goes one step to the right side
+    const A = arr(f, buf, "A/G"), G = out.G, eps = P.range.G / m;
+    for (let i = 0; i < G.length; i++) { const s = A[i] >= 0; if ((G[i] >= 0) !== s) G[i] = s ? eps : -eps; }
+  }
+  return out;
+}
+
+/* ---------- the field and marching cubes (as grid_marching.extract_topology) ---------- */
+function makeField(f, G, D) {
+  const [nx, ny, nz] = f.dims, vx = nx + 1, vy = ny + 1, h = f.h, lo = f.lo;
+  const hi = [lo[0] + h * nx, lo[1] + h * ny, lo[2] + h * nz], sz = vx * vy;
+  function cell(u, n) { const c = Math.floor(u); return c < 0 ? 0 : c > n - 1 ? n - 1 : c; }
+  function interp(V, X, Y, Z) {
+    const u = (X - lo[0]) / h, v = (Y - lo[1]) / h, w = (Z - lo[2]) / h;
+    const cx = cell(u, nx), cy = cell(v, ny), cz = cell(w, nz);
+    const tx = u - cx, ty = v - cy, tz = w - cz, ax = 1 - tx, ay = 1 - ty, az = 1 - tz;
+    const b = cx + vx * (cy + vy * cz);
+    return az * ay * ax * V[b] + az * ay * tx * V[b + 1] + az * ty * ax * V[b + vx] + az * ty * tx * V[b + vx + 1]
+      + tz * ay * ax * V[b + sz] + tz * ay * tx * V[b + sz + 1] + tz * ty * ax * V[b + sz + vx] + tz * ty * tx * V[b + sz + vx + 1];
+  }
+  const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+  if (!D) return (X, Y, Z) => interp(G, X, Y, Z);
+  const ids = new Int32Array(8), w8 = new Float64Array(8);
+  return (X, Y, Z) => {                   // x' = clamp(x + h D(x)), f = G(x')
+    const u = (X - lo[0]) / h, v = (Y - lo[1]) / h, w = (Z - lo[2]) / h;
+    const cx = cell(u, nx), cy = cell(v, ny), cz = cell(w, nz);
+    const tx = u - cx, ty = v - cy, tz = w - cz, ax = 1 - tx, ay = 1 - ty, az = 1 - tz;
+    const b = cx + vx * (cy + vy * cz);
+    ids[0] = b; ids[1] = b + 1; ids[2] = b + vx; ids[3] = b + vx + 1; ids[4] = b + sz; ids[5] = b + sz + 1; ids[6] = b + sz + vx; ids[7] = b + sz + vx + 1;
+    w8[0] = az * ay * ax; w8[1] = az * ay * tx; w8[2] = az * ty * ax; w8[3] = az * ty * tx;
+    w8[4] = tz * ay * ax; w8[5] = tz * ay * tx; w8[6] = tz * ty * ax; w8[7] = tz * ty * tx;
+    let dx = 0, dy = 0, dz = 0;
+    for (let n = 0; n < 8; n++) { const q = 3 * ids[n], wn = w8[n]; dx += wn * D[q]; dy += wn * D[q + 1]; dz += wn * D[q + 2]; }
+    return interp(G, clamp(X + h * dx, lo[0], hi[0]), clamp(Y + h * dy, lo[1], hi[1]), clamp(Z + h * dz, lo[2], hi[2]));
+  };
+}
+function candidateCells(f, G, D) {
+  // grid_marching.candidate_cells without its box test (so a few more cells; they have no surface):
+  // a cell is kept unless the values of G at its corners, over a window of r = ceil(max |D|) cells for warp,
+  // are all on one side of the level by more than a round-off margin.
+  const [nx, ny, nz] = f.dims, vx = nx + 1, vy = ny + 1, nc = nx * ny * nz;
+  let gmax = 0; for (let i = 0; i < G.length; i++) { const a = Math.abs(G[i]); if (a > gmax) gmax = a; }
+  const margin = 4e-12 * Math.max(gmax, 1e-300);
+  let lo = new Float64Array(nc), hi = new Float64Array(nc);
+  for (let cz = 0, c = 0; cz < nz; cz++) for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++, c++) {
+    const b = cx + vx * (cy + vy * cz);
+    let mn = Infinity, mx = -Infinity;
+    for (let n = 0; n < 8; n++) { const v = G[b + CI[n][0] + vx * (CI[n][1] + vy * CI[n][2])]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    lo[c] = mn; hi[c] = mx;
+  }
+  let r = 0;
+  if (D) { let dm = 0; for (let i = 0; i < D.length; i++) dm = Math.max(dm, Math.abs(D[i])); r = Math.ceil(dm); }
+  if (r) {                                // min / max over a box of +-r cells, one axis at a time
+    const dims = [nx, ny, nz], stride = [1, nx, nx * ny];
+    for (let ax = 0; ax < 3; ax++) {
+      const L2 = new Float64Array(nc), H2 = new Float64Array(nc);
+      for (let c = 0; c < nc; c++) {
+        const i = Math.floor(c / stride[ax]) % dims[ax];
+        let mn = Infinity, mx = -Infinity;
+        for (let d = Math.max(0, i - r); d <= Math.min(dims[ax] - 1, i + r); d++) { const q = c + (d - i) * stride[ax]; if (lo[q] < mn) mn = lo[q]; if (hi[q] > mx) mx = hi[q]; }
+        L2[c] = mn; H2[c] = mx;
+      }
+      lo = L2; hi = H2;
+    }
+  }
+  const out = [];
+  for (let c = 0; c < nc; c++) if (!(lo[c] > margin || hi[c] < -margin)) out.push(c);
+  return out;
+}
+let work = null;                          // lattice buffers, reused
+function buildMesh(f, field, G, D) {
+  const R = 2 ** f.depth, s = f.h / R, lo = f.lo, [nx, ny, nz] = f.dims;
+  const Sx = nx * R + 1, Sy = ny * R + 1, Sz = nz * R + 1, NP = Sx * Sy * Sz;
+  if (!work || work.NP !== NP) work = { NP, vals: new Float64Array(NP), seen: new Int32Array(NP), weld: new Int32Array(3 * NP).fill(-1), stamp: 0 };
+  const vals = work.vals, seen = work.seen, weld = work.weld, stamp = ++work.stamp;
+  const cells = candidateCells(f, G, D);
+  // the field at the lattice points of the candidate cells, each point once
+  let scale = 0;
+  for (const c of cells) {
+    const cx = c % nx, cy = Math.floor(c / nx) % ny, cz = Math.floor(c / (nx * ny));
+    for (let k = 0; k <= R; k++) { const K = cz * R + k, Z = lo[2] + K * s;
+      for (let j = 0; j <= R; j++) { const J = cy * R + j, Y = lo[1] + J * s;
+        let p = cx * R + Sx * (J + Sy * K);
+        for (let i = 0; i <= R; i++, p++) {
+          if (seen[p] === stamp) continue;
+          seen[p] = stamp; const v = field(lo[0] + (cx * R + i) * s, Y, Z); vals[p] = v;
+          const a = v < 0 ? -v : v; if (a > scale) scale = a;
+        } } }
+  }
+  // snap tolerance relative to the largest |f| there and at the grid vertices (as extract_topology)
+  for (let c = 0; c <= nz; c++) for (let b = 0; b <= ny; b++) for (let a = 0; a <= nx; a++) {
+    const v = Math.abs(field(lo[0] + a * f.h, lo[1] + b * f.h, lo[2] + c * f.h)); if (v > scale) scale = v;
+  }
+  const tol = 1e-12 * Math.max(scale, 1e-300);
+  const loff = CI.map(([i, j, k]) => i + Sx * (j + Sy * k));
+  const eA = CE.map(e => loff[e[0]]), eAx = CE.map((e, i) => i >> 2);
+  const g = new Float64Array(8), tri = [], vla = [], vax = [], used = [];
+  for (const c of cells) {
+    const cx = c % nx, cy = Math.floor(c / nx) % ny, cz = Math.floor(c / (nx * ny));
+    for (let k = 0; k < R; k++) for (let j = 0; j < R; j++) {
+      let base = cx * R + Sx * ((cy * R + j) + Sy * (cz * R + k));
+      for (let i = 0; i < R; i++, base++) {
+        let config = 0;
+        for (let n = 0; n < 8; n++) { let v = vals[base + loff[n]]; if (v < tol && v > -tol) v = 0; g[n] = v; if (v < 0) config |= 1 << n; }
+        if (config === 0 || config === 255) continue;
+        let dec = 0;
+        for (let fc = 0; fc < 6; fc++) {
+          const q = FC[fc], f0 = g[q[0]], f1 = g[q[1]], f2 = g[q[2]], f3 = g[q[3]];
+          const i0 = f0 < 0, i1 = f1 < 0, i2 = f2 < 0, i3 = f3 < 0;
+          if (i0 === i2 && i1 === i3 && i0 !== i1 && (f0 * f2 - f1 * f3) / (f0 + f2 - f1 - f3) < 0) dec |= 1 << fc;
+        }
+        const t = CASES[config * 64 + dec];
+        if (!t) continue;
+        for (let e = 0; e < t.length; e++) {
+          const ed = t[e], la = base + eA[ed], gid = 3 * la + eAx[ed];
+          let vi = weld[gid];
+          if (vi < 0) { vi = weld[gid] = vla.length; vla.push(la); vax.push(eAx[ed]); used.push(gid); }
+          tri.push(vi);
+        }
+      }
+    }
+  }
+  for (const gid of used) weld[gid] = -1;
+  const nv = vla.length, nf = tri.length / 3, P = new Float64Array(3 * nv), step = [1, Sx, Sx * Sy];
+  for (let v = 0; v < nv; v++) {
+    const la = vla[v], ax = vax[v], lb = la + step[ax];
+    const I = la % Sx, J = Math.floor(la / Sx) % Sy, K = Math.floor(la / (Sx * Sy));
+    const pa = [lo[0] + I * s, lo[1] + J * s, lo[2] + K * s];
+    let ga = vals[la], gb = vals[lb];
+    if (Math.abs(ga) < tol) ga = 0; if (Math.abs(gb) < tol) gb = 0;
+    let t;
+    if (f.model === "scalar") t = Math.min(1, Math.max(0, ga / (ga - gb)));
+    else {                                // the crossing of the warped field along the edge (Python: bisection),
+      // here by regula falsi with the Illinois step: the same root, in a few evaluations instead of 48
+      const F = u => { const o = u * s; return ax === 0 ? field(pa[0] + o, pa[1], pa[2]) : ax === 1 ? field(pa[0], pa[1] + o, pa[2]) : field(pa[0], pa[1], pa[2] + o); };
+      let a = 0, b = 1, fa = ga, fb = gb, side = 0;
+      t = 0;
+      if (fa !== 0) for (let it = 0; it < 60; it++) {
+        let u = (a * fb - b * fa) / (fb - fa);
+        if (!(u > a && u < b)) u = (a + b) / 2;
+        const fu = F(u);
+        if (Math.abs(u - t) < 1e-13 || fu === 0) { t = u; break; }
+        t = u;
+        if ((fu < 0) === (fa < 0)) { a = u; fa = fu; if (side === -1) fb /= 2; side = -1; }
+        else { b = u; fb = fu; if (side === 1) fa /= 2; side = 1; }
+        if (b - a < 1e-13) break;
+      }
+    }
+    pa[ax] += t * s;
+    P[3 * v] = pa[0]; P[3 * v + 1] = pa[1]; P[3 * v + 2] = pa[2];
+  }
+  // pieces: faces joined through shared vertices
+  const par = new Int32Array(nv); for (let i = 0; i < nv; i++) par[i] = i;
+  const find = x => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  for (let q = 0; q < tri.length; q += 3) { const a = find(tri[q]), b = find(tri[q + 1]), c = find(tri[q + 2]); par[b] = a; par[find(c)] = a; }
+  const count = new Map(), froot = new Int32Array(nf);
+  for (let q = 0; q < nf; q++) { const r = find(tri[3 * q]); froot[q] = r; count.set(r, (count.get(r) || 0) + 1); }
+  let main = -1, best = -1; for (const [r, c] of count) if (c > best) { best = c; main = r; }
+  const F = new Uint32Array(3 * nf); let w = 0;
+  for (let q = 0; q < nf; q++) if (froot[q] === main) { F[w++] = tri[3 * q]; F[w++] = tri[3 * q + 1]; F[w++] = tri[3 * q + 2]; }
+  const extras = new Map();
+  for (let q = 0; q < nf; q++) if (froot[q] !== main) {
+    F[w++] = tri[3 * q]; F[w++] = tri[3 * q + 1]; F[w++] = tri[3 * q + 2];
+    const e = extras.get(froot[q]) || { x: 0, y: 0, z: 0, n: 0 };
+    for (let c = 0; c < 3; c++) { const v = tri[3 * q + c]; e.x += P[3 * v]; e.y += P[3 * v + 1]; e.z += P[3 * v + 2]; e.n++; }
+    extras.set(froot[q], e);
+  }
+  return { P, F, nv, nf, main: best, pieces: count.size, extras: [...extras.values()].map(e => [e.x / e.n, e.y / e.n, e.z / e.n]) };
+}
+function distances(mesh, field, h) {      // first-order distance |f| / |grad f| of the other field, in cells
+  const d = new Float64Array(mesh.nv), e = 1e-4 * h, P = mesh.P;
+  for (let v = 0; v < mesh.nv; v++) {
+    const x = P[3 * v], y = P[3 * v + 1], z = P[3 * v + 2];
+    const gx = field(x + e, y, z) - field(x - e, y, z), gy = field(x, y + e, z) - field(x, y - e, z), gz = field(x, y, z + e) - field(x, y, z - e);
+    const gn = Math.sqrt(gx * gx + gy * gy + gz * gz) / (2 * e);
+    d[v] = Math.abs(field(x, y, z)) / Math.max(gn, 1e-12) / h;
+  }
+  return d;
+}
+
+/* ---------- 3D viewer ---------- */
+const canvas = $("gl"), vbox = $("vbox");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+renderer.setScissorTest(true);
+const camera = new THREE.PerspectiveCamera(32, 1, 0.05, 50);
+camera.up.set(0, 1, 0);
+const HOME = new THREE.Vector3(1.6, 1.3, 4.0);
+camera.position.copy(HOME);
+const controls = new THREE.OrbitControls(camera, canvas);
+controls.enableDamping = false; controls.rotateSpeed = 0.8;
+const panes = { A: new THREE.Scene(), B: new THREE.Scene() };
+for (const sc of Object.values(panes)) sc.add(new THREE.HemisphereLight(0xffffff, 0x404858, 0.55));
+const light = new THREE.DirectionalLight(0xffffff, 0.85);
+let layout = { stacked: false, w: 0, h: 0 };
+let M = null;
+function ringTexture() {
+  const c = document.createElement("canvas"); c.width = c.height = 64;
+  const x = c.getContext("2d"); x.strokeStyle = "#fff"; x.lineWidth = 7; x.beginPath(); x.arc(32, 32, 26, 0, 2 * Math.PI); x.stroke();
+  return new THREE.CanvasTexture(c);
+}
+const RING = ringTexture();
+function mats() {
+  const c = n => new THREE.Color(css(n));
+  return {
+    out: new THREE.MeshStandardMaterial({ color: c("--mesh"), roughness: 0.55, metalness: 0.05, side: THREE.FrontSide }),
+    outV: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.6, metalness: 0.0, side: THREE.FrontSide }),
+    inn: new THREE.MeshStandardMaterial({ color: c("--inside"), roughness: 0.8, side: THREE.BackSide }),
+    extra: new THREE.MeshStandardMaterial({ color: c("--critical"), roughness: 0.5, side: THREE.DoubleSide }),
+    ring: new THREE.SpriteMaterial({ map: RING, color: c("--critical"), depthTest: false, sizeAttenuation: false, transparent: true }),
+    box: new THREE.LineBasicMaterial({ color: c("--axis") }),
+    plane: new THREE.MeshBasicMaterial({ color: c("--c-av1"), transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }),
+    planeEdge: new THREE.LineBasicMaterial({ color: c("--c-av1") }),
+  };
+}
+M = mats();
+const rampRGB = () => RAMP.map(hx => [parseInt(hx.slice(1, 3), 16) / 255, parseInt(hx.slice(3, 5), 16) / 255, parseInt(hx.slice(5, 7), 16) / 255]);
+function colorsFor(d, cap) {
+  const rgb = rampRGB(), n = rgb.length - 1, out = new Float32Array(3 * d.length);
+  for (let v = 0; v < d.length; v++) {
+    const t = Math.min(1, d[v] / cap) * n, i = Math.min(n - 1, Math.floor(t)), a = t - i;
+    for (let c = 0; c < 3; c++) out[3 * v + c] = rgb[i][c] * (1 - a) + rgb[i + 1][c] * a;
+  }
+  return out;
+}
+function geometry(mesh) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(mesh.P), 3));
+  g.setIndex(new THREE.BufferAttribute(mesh.F, 1));
+  g.computeVertexNormals();
+  g.addGroup(0, mesh.main * 3, 0);
+  if (mesh.nf > mesh.main) g.addGroup(mesh.main * 3, (mesh.nf - mesh.main) * 3, 1);
+  return g;
+}
+const meshCache = new Map(), distCache = new Map();
+function cached(key, make) {
+  if (!meshCache.has(key)) { meshCache.set(key, make()); while (meshCache.size > 10) meshCache.delete(meshCache.keys().next().value); }
+  return meshCache.get(key);
+}
+let CUR = null, loadToken = 0;
+const pause = () => new Promise(r => setTimeout(r, 30));          // let the message paint first
+async function loadViewer() {
+  const token = ++loadToken, f = FIT(), u = RUN;
+  $("loading").hidden = false; $("loading").textContent = "Loading the fit…";
+  let buf;
+  try { buf = await loadBlob(f); } catch (e) { if (token === loadToken) $("loading").textContent = `Could not load this fit: ${e.message}`; return; }
+  if (token !== loadToken) return;
+  const uL = LEFT();
+  const keyA = uL ? `${f.id}|${uL.key}|${uL.signs}` : `${f.id}|A`, keyB = `${f.id}|${u.key}|${u.signs}`;
+  if (!meshCache.has(keyA) || !meshCache.has(keyB)) { $("loading").textContent = "Rebuilding the surfaces…"; await pause(); if (token !== loadToken) return; }
+  const entry = v => { const field = makeField(f, v.G, v.D); return { v, field, mesh: buildMesh(f, field, v.G, v.D) }; };
+  const A = cached(keyA, () => entry(uL ? decoded(f, buf, uL) : original(f, buf)));
+  const Bm = cached(keyB, () => entry(decoded(f, buf, u)));
+  if (token !== loadToken) return;
+  CUR = { f, u, uL, A, B: Bm, keyA, keyB };
+  $("loading").hidden = true;
+  renderViewer(); renderFrames();
+}
+function renderViewer() {
+  renderControls();
+  if (!CUR) return;
+  const { f, u, uL, A, B: Bm } = CUR, dist = state.color === "dist";
+  let dd = null;
+  if (dist) {                             // each surface against the other one's field, per pair of surfaces
+    const k = `${CUR.keyA}>${CUR.keyB}`;
+    dd = distCache.get(k);
+    if (!dd) {
+      dd = { dA: distances(A.mesh, Bm.field, f.h), dB: distances(Bm.mesh, A.field, f.h) };
+      distCache.set(k, dd);
+      while (distCache.size > 10) distCache.delete(distCache.keys().next().value);
+    }
+  }
+  for (const [which, S, d] of [["A", A, dist ? dd.dA : null], ["B", Bm, dist ? dd.dB : null]]) {
+    const scene = panes[which];
+    for (const ch of [...scene.children]) if (!ch.isLight) scene.remove(ch);
+    scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2, 2, 2)), M.box));
+    if (!S.geom) S.geom = geometry(S.mesh);
+    const g = S.geom;
+    if (d) g.setAttribute("color", new THREE.BufferAttribute(colorsFor(d, state.cap), 3));
+    const grp = new THREE.Group();
+    grp.add(new THREE.Mesh(g, [d ? M.outV : M.out, M.extra]));
+    grp.add(new THREE.Mesh(g, [M.inn, M.extra]));
+    scene.add(grp);
+    for (const c of S.mesh.extras) { const sp = new THREE.Sprite(M.ring); sp.position.set(...c); sp.scale.set(0.045, 0.045, 1); scene.add(sp); }
+    if (state.plane && u.frames !== "tiled" && u.frames !== "values") scene.add(framePlane(f, u.frames, state.frame));
+  }
+  const p0 = f.base["band float32+xz"].pieces;
+  $("h-view").textContent = uL ? "Two decoded surfaces" : "Original and decoded surfaces";
+  const warn = r => r.pieces > p0 ? `<div class="warn">⚠ ${r.pieces} pieces (red rings)</div>` : !r.watertight ? `<div class="warn">⚠ not closed</div>` : "";
+  $("labA").innerHTML = uL
+    ? `<div class="t">Left · ${shortName(uL)}</div><div class="s">${B(uL.r.bytes)} · ${A.mesh.nf.toLocaleString("en")} faces</div>${warn(uL.r)}`
+    : `<div class="t">The fit</div><div class="s">${B(f.float32)} · ${A.mesh.nf.toLocaleString("en")} faces</div>`;
+  $("labB").innerHTML = `<div class="t">${uL ? "Right" : "Decoded"} · ${shortName(u)}</div><div class="s">${B(u.r.bytes)} · ${Bm.mesh.nf.toLocaleString("en")} faces</div>${warn(u.r)}`;
+  const ramp = RAMP.map(c => `<span style="background:${c}"></span>`).join("");
+  $("vlegend").innerHTML = dist
+    ? `<span>distance to the other surface: 0<span class="rampbar">${ramp}</span>${state.cap} cells or more</span><span><i style="background:${css("--inside")}"></i>inside face</span><span><i style="background:${css("--critical")}"></i>extra piece</span>`
+    : `<span><i style="background:${css("--mesh")}"></i>surface</span><span><i style="background:${css("--inside")}"></i>inside face</span><span><i style="background:${css("--critical")}"></i>extra piece (ringed)</span>`;
+  if (dist) {
+    const st = d => { let s2 = 0, mx = 0; for (const x of d) { s2 += x * x; if (x > mx) mx = x; } return [Math.sqrt(s2 / d.length), mx]; };
+    const [ra, ma] = st(dd.dA), [rb, mb] = st(dd.dB), [nl, nr] = uL ? ["left", "right"] : ["fit", "decoded"];
+    $("distnote").textContent = `At the mesh vertices, first order (|f| / |∇f| of the other grid): ${nr} → ${nl} RMS ${cells(rb)}, max ${cells(mb)} cells; ${nl} → ${nr} RMS ${cells(ra)}, max ${cells(ma)} cells.`;
+  } else $("distnote").textContent = "";
+  draw();
+}
+function framePlane(f, axis, k) {
+  const ax = { x: 0, y: 1, z: 2 }[axis], pos = f.lo[ax] + k * f.h;
+  const g = new THREE.PlaneGeometry(2, 2), grp = new THREE.Group();
+  grp.add(new THREE.Mesh(g, M.plane)); grp.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), M.planeEdge));
+  if (ax === 0) grp.rotation.y = Math.PI / 2; else if (ax === 1) grp.rotation.x = Math.PI / 2;
+  grp.position.setComponent(ax, pos);
+  return grp;
+}
+function resize() {
+  const w = vbox.clientWidth, stacked = w < 560;
+  const paneH = stacked ? Math.round(Math.min(340, w * 0.85)) : Math.round(Math.min(500, Math.max(320, w * 0.6)));
+  const h = stacked ? paneH * 2 : paneH;
+  layout = { stacked, w, h };
+  renderer.setSize(w, h, false); canvas.style.height = `${h}px`;
+  const la = $("labA"), lb = $("labB");
+  la.style.left = "0"; la.style.top = "0";
+  if (stacked) { lb.style.left = "0"; lb.style.top = `${paneH}px`; la.style.maxWidth = lb.style.maxWidth = "100%"; }
+  else { lb.style.left = "50%"; lb.style.top = "0"; la.style.maxWidth = lb.style.maxWidth = "48%"; }
+  draw();
+}
+function draw() {
+  const { stacked, w, h } = layout;
+  if (!w) return;
+  const pw = stacked ? w : w / 2, ph = stacked ? h / 2 : h;
+  camera.aspect = pw / ph; camera.updateProjectionMatrix();
+  const bg = new THREE.Color(css("--surface"));
+  for (const [i, which] of ["A", "B"].entries()) {
+    const x = stacked ? 0 : i * pw, yTop = stacked ? i * ph : 0, y = h - yTop - ph;
+    renderer.setViewport(x, y, pw, ph); renderer.setScissor(x, y, pw, ph); renderer.setClearColor(bg, 1);
+    light.position.copy(camera.position).add(new THREE.Vector3(0.6, 1.2, 0.4));
+    panes[which].add(light);
+    renderer.render(panes[which], camera);
+  }
+}
+controls.addEventListener("change", draw);
+$("resetView").addEventListener("click", () => { camera.position.copy(HOME); controls.target.set(0, 0, 0); controls.update(); draw(); });
+new ResizeObserver(resize).observe(vbox);
+
+/* ---------- the video: frames in, frames out, difference ---------- */
+function frameImage(f, ints, chan, frames, k) {
+  // ints: lattice array [c, b, a, ch] flattened; returns {w, h, at(px, py)} of one coded frame
+  const [nx, ny, nz] = f.dims.map(d => d + 1), nch = chan === "G" ? 1 : 3, ch = { G: 0, Dx: 0, Dy: 1, Dz: 2 }[chan];
+  const idx = (c, b, a) => ((c * ny + b) * nx + a) * nch + ch;
+  if (frames === "tiled" || frames === "values") {
+    if (frames === "values") return { w: nx, h: ny, at: (x, y) => ints[idx(k, y, x)] };
+    const n = nz, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+    return { w: cols * nx, h: rows * ny, at: (x, y) => { const t = Math.min(n - 1, Math.floor(y / ny) * cols + Math.floor(x / nx)); return ints[idx(t, y % ny, x % nx)]; } };
+  }
+  if (frames === "z") return { w: nx, h: ny, at: (x, y) => ints[idx(k, y, x)] };
+  if (frames === "y") return { w: nx, h: nz, at: (x, y) => ints[idx(y, k, x)] };
+  return { w: ny, h: nz, at: (x, y) => ints[idx(y, x, k)] };                 // x: frames over a, image (c, b)
+}
+const hex = s => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+function paint(cv, img, color) {
+  const scale = Math.max(1, Math.floor(420 / Math.max(img.w, img.h)));
+  cv.width = img.w * scale; cv.height = img.h * scale;
+  const ctx = cv.getContext("2d"), id = ctx.createImageData(img.w, img.h);
+  for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
+    const [r, g, b] = color(img.at(x, y)), o = 4 * (y * img.w + x);
+    id.data[o] = r; id.data[o + 1] = g; id.data[o + 2] = b; id.data[o + 3] = 255;
+  }
+  const tmp = document.createElement("canvas"); tmp.width = img.w; tmp.height = img.h; tmp.getContext("2d").putImageData(id, 0, 0);
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(tmp, 0, 0, cv.width, cv.height);
+}
+function renderFrames() {
+  if (!CUR) return;
+  const { f, u, B: Bm } = CUR, chanKey = state.chan === "G" ? "G" : "D";
+  if (!f.keys.includes(chanKey)) state.chan = "G";
+  const key = state.chan === "G" ? "G" : "D", ints = Bm.v.ints[key], refs = Bm.v.refs[key];
+  const [nx, ny, nz] = f.dims.map(d => d + 1), n = u.frames === "tiled" ? 1 : u.frames === "values" ? nz : { z: nz, y: ny, x: nx }[u.frames];
+  const fr = $("frame");
+  fr.max = String(n - 1); if (state.frame > n - 1) state.frame = n - 1; fr.value = String(state.frame);
+  $("framebar").hidden = n === 1;
+  const k = n === 1 ? 0 : state.frame, top = 2 ** u.bits - 1;
+  const imIn = frameImage(f, refs, state.chan, u.frames, k), imOut = frameImage(f, ints, state.chan, u.frames, k);
+  const gray = q => { const v = Math.round(255 * q / top); return [v, v, v]; };
+  paint($("fr-in"), imIn, gray); paint($("fr-out"), imOut, gray);
+  let amax = 0;
+  for (let i = 0; i < ints.length; i++) { const d = Math.abs(ints[i] - refs[i]); if (d > amax) amax = d; }
+  const neg = hex(css("--neg")), pos = hex(css("--pos")), mid = hex(css("--mid"));
+  const diff = { w: imIn.w, h: imIn.h, at: (x, y) => imOut.at(x, y) - imIn.at(x, y) };
+  paint($("fr-diff"), diff, d => { const t = amax ? Math.min(1, Math.abs(d) / amax) : 0, pole = d < 0 ? neg : pos; return mid.map((m, c) => Math.round(m + (pole[c] - m) * t)); });
+  const where = u.frames === "tiled" ? `all ${nz} z-slices tiled ${Math.ceil(Math.sqrt(nz))} per row, one frame`
+    : u.frames === "values" ? `z-slice ${k} (not coded as video: the integers go to xz/zstd)` : `frame ${k + 1} of ${n} (${u.frames} = ${(f.lo[{ x: 0, y: 1, z: 2 }[u.frames]] + k * f.h).toFixed(3)})`;
+  $("framelabel").textContent = where;
+  const what = state.chan === "G" ? "G" : `D ${state.chan.slice(1)}`;
+  $("cap-in").innerHTML = `<b>Into the encoder</b>: ${what} as ${u.bits}-bit integers, black = −range, white = +range`;
+  $("cap-out").innerHTML = `<b>Out of the decoder</b>: ${lossless(u) ? "lossless, the same integers" : `${runName(u, true)}`}`;
+  const dsb = `<span class="scalebar" style="background:linear-gradient(90deg, ${css("--neg")}, ${css("--mid")}, ${css("--pos")})"></span>`;
+  $("cap-diff").innerHTML = amax ? `<b>Out − in</b>, in quantization steps: −${amax}${dsb}+${amax} (largest over the whole grid)` : `<b>Out − in</b>: no difference anywhere`;
+  const ranges = u.plain.r.range;
+  $("framehint").textContent = `${what}: range ±${ranges[key].toFixed(4)}${key === "G" ? (u.band === "band" ? " (T, the band's largest |G|)" : " (largest |G|, no band)") : " cells"}; each pixel is one grid vertex. Rows are y (or z), row 0 at the top, as the encoder sees them.`;
+  if (state.plane) renderViewer();
+}
+let timer = null;
+$("frame").addEventListener("input", e => { state.frame = +e.target.value; renderFrames(); });
+$("play").addEventListener("click", () => {
+  if (timer) { clearInterval(timer); timer = null; $("play").textContent = "Play"; return; }
+  $("play").textContent = "Pause";
+  timer = setInterval(() => { const n = +$("frame").max + 1; state.frame = (state.frame + 1) % n; renderFrames(); }, 140);
+});
+
+/* ---------- theme and updates ---------- */
+function onTheme() { M = mats(); renderAll(); }
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onTheme);
+new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+function renderAll() { renderControls(); renderInfo(); renderTiles(); renderChart(); renderBars(); renderTable(); renderViewer(); renderFrames(); }
+function update() {
+  if (!["G", "Dx", "Dy", "Dz"].includes(state.chan) || (state.model === "scalar" && state.chan !== "G")) state.chan = "G";
+  RUN = snap(state);
+  LRUN = state.leftMode === "run" ? snap(state.L) : null;
+  renderControls(); renderInfo(); renderTiles(); renderChart(); renderBars(); renderTable();
+  loadViewer();
+}
+let widths = [0, 0];
+new ResizeObserver(() => {
+  const a = $("chart").clientWidth, b = $("bars").clientWidth;
+  if (Math.abs(a - widths[0]) > 2 || Math.abs(b - widths[1]) > 2) { widths = [a, b]; if (RUN) { renderChart(); renderBars(); } }
+}).observe(document.body);
+$("footer").innerHTML = `<p>Built ${DATA.built} by <code>code/compress/viewer_page.py</code> from the results of <code>code/compress/grid_video.py</code> in <code>data/compression</code>.
+  The bitstreams were decoded again with ffmpeg for this page, so the decoded grids and the sizes are the measured ones.
+  Size and surface change come from the Python run: RMS and largest point-to-mesh distance both ways between the fit's mesh and the decoded mesh
+  (4000 surface samples each, marching cubes at depth 2), in cells; pieces and closedness of the decoded mesh at the same depth.</p>
+  <p>The surfaces shown are rebuilt here from the grid values: the same lattice (4 sub-cells per cell), case table, face decider and welding as
+  <code>grid_marching.extract_topology</code>, so the face count in each pane should match the Python mesh. "The fit" is the grid after the band
+  (values outside it clamped to ±T), which has exactly the fit's mesh. The colours use a first-order distance (|f| / |∇f| of the other grid at each vertex),
+  close to the true distance for small changes.</p>
+  <p>The left side shows either the fit or a second coded run, chosen in its own row (or by shift-clicking a point or a row), so two codings can be
+  compared directly; both choices stay when you change the fit, so the same pair can be looked at on every fit.</p>
+  <p>With "store the signs too", the decoder's values whose sign changed are put one quantization step on the fit's side, and the sign bits
+  (${"xz"} of one bit per vertex) are added to the size, as in <code>grid_video.run_fit</code>.</p>`;
+window.gridVideo = { FITS, loadBlob, original, decoded, makeField, buildMesh };   // for checks from the console
+update();
+})();
+</script>

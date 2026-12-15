@@ -1,0 +1,864 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cubespline Fit Explorer · normals</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Built by code/explorer/build_page.py: Python measured everything; this page only shows it. */
+:root {
+  --bg: #f4f6f8; --surface: #fcfcfd; --ink: #0f1217; --ink-2: #4a505a; --muted: #7f8692;
+  --grid: #e2e5ea; --axis: #c3c8d0; --sel: #e6eefa; --hover: #eef1f5;
+  --series-a: #2a78d6; --series-b: #eb6834; --critical: #d03b3b; --good-text: #006300; --bad-text: #b42318;
+  --inside: #c8a27c; --target: #8b929c; --border: rgba(15, 18, 23, 0.10);
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1013; --surface: #16181c; --ink: #eef0f3; --ink-2: #c0c5cd; --muted: #8a909a;
+    --grid: #262a30; --axis: #3a3f47; --sel: #1d2a3c; --hover: #1e2126;
+    --series-a: #3987e5; --series-b: #d95926; --critical: #e05252; --good-text: #2fbf4a; --bad-text: #f08a8a;
+    --inside: #a3825f; --target: #9aa1ab; --border: rgba(255, 255, 255, 0.10);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1013; --surface: #16181c; --ink: #eef0f3; --ink-2: #c0c5cd; --muted: #8a909a;
+  --grid: #262a30; --axis: #3a3f47; --sel: #1d2a3c; --hover: #1e2126;
+  --series-a: #3987e5; --series-b: #d95926; --critical: #e05252; --good-text: #2fbf4a; --bad-text: #f08a8a;
+  --inside: #a3825f; --target: #9aa1ab; --border: rgba(255, 255, 255, 0.10);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.45; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 24px 40px;
+}
+.wrap { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+h1, h2 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 1.75rem; }
+h2 { font-size: 1.15rem; }
+p { margin: 0; }
+.lede { color: var(--ink-2); max-width: 80ch; margin-top: 6px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.92em; }
+.eyebrow { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.notice { margin-top: 10px; color: var(--bad-text); font-size: 0.85rem; }
+
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; min-width: 0; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 14px; }
+.hint { color: var(--muted); font-size: 0.82rem; }
+
+/* controls */
+.controls { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: flex-end; }
+.ctl { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.ctl > span { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--axis); border-radius: 7px; overflow: hidden; max-width: 100%; }
+.seg button {
+  font: inherit; font-size: 0.84rem; border: 0; background: transparent; color: var(--ink-2); padding: 5px 10px; cursor: pointer;
+  border-right: 1px solid var(--axis);
+}
+.seg button:last-child { border-right: 0; }
+.seg button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--hover); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.seg button:disabled { color: var(--axis); cursor: not-allowed; }
+.seg.names button { font-family: var(--font-mono); font-size: 0.8rem; }
+.seg button:focus-visible, .rowhit:focus-visible, td.cell:focus-visible, td.eff:focus-visible, .btn:focus-visible { outline: 2px solid var(--series-a); outline-offset: 2px; }
+.btn { font: inherit; font-size: 0.82rem; border: 1px solid var(--axis); background: transparent; color: var(--ink-2); padding: 4px 10px; border-radius: 7px; cursor: pointer; }
+.btn:hover { background: var(--hover); }
+.btn.step { font-size: 1rem; line-height: 1; padding: 4px 9px; }
+label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 0.84rem; color: var(--ink-2); cursor: pointer; }
+label.check.off { color: var(--axis); cursor: not-allowed; }
+
+.targetbar { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: flex-end; }
+.picker { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: flex-end; }
+.setup { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 12px; align-items: center; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--grid); }
+.setup .key { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 0.9rem; align-self: start; margin-top: 24px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.a { background: var(--series-a); }
+.dot.b { background: var(--series-b); }
+.setup .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-end; min-width: 0; }
+.mini { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mini > span { font-size: 0.66rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.numbers { color: var(--muted); font-size: 0.8rem; font-family: var(--font-mono); padding-bottom: 6px; }
+
+/* effect of the normals */
+.tablewrap { overflow-x: auto; border: 1px solid var(--grid); border-radius: 8px; }
+table { border-collapse: separate; border-spacing: 0; font-size: 0.74rem; width: 100%; }
+th, td { padding: 0; text-align: center; white-space: nowrap; }
+thead th { font-weight: 600; color: var(--ink-2); background: var(--surface); padding: 6px 6px; border-bottom: 1px solid var(--grid); }
+table.effect { font-size: 0.8rem; }
+table.effect th.rowname, table.effect td.rowname { font-family: var(--font-body); }
+td.eff { padding: 7px 10px; cursor: pointer; border: 1px solid var(--surface); min-width: 120px; }
+td.eff:hover { background: var(--hover); }
+td.eff.sel { box-shadow: inset 0 0 0 2px var(--ink); }
+td.eff .q { font-family: var(--font-mono); font-size: 0.95rem; font-weight: 500; }
+td.eff .s { color: var(--muted); font-size: 0.72rem; }
+td.eff .p { color: var(--bad-text); font-size: 0.72rem; }
+td.eff.none { color: var(--muted); cursor: default; }
+
+/* main grid */
+.main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 1080px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.sticky { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); }
+@media (max-width: 1080px) { .sticky { position: static; } }
+
+#chart { width: 100%; }
+#chart svg { display: block; width: 100%; overflow: visible; }
+#chart text { font-family: var(--font-body); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.82rem; color: var(--ink-2); margin-bottom: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ring { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--muted); display: inline-block; }
+.summary { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-2); font-size: 0.85rem; margin-top: 10px; }
+.summary b { color: var(--ink); font-weight: 600; }
+
+/* viewer */
+.viewhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.viewer-box { position: relative; border-radius: 8px; overflow: hidden; border: 1px solid var(--grid); background: var(--surface); touch-action: none; }
+#gl { display: block; width: 100%; }
+.pane-label { position: absolute; padding: 8px 10px; font-size: 0.8rem; pointer-events: none; max-width: 48%; }
+.pane-label .t { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink); }
+.pane-label .s { color: var(--ink-2); font-family: var(--font-mono); font-size: 0.74rem; margin-top: 2px; }
+.pane-label .warn { color: var(--bad-text); font-family: var(--font-body); font-size: 0.76rem; font-weight: 500; }
+.viewer-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin-top: 10px; }
+.viewer-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.78rem; color: var(--ink-2); }
+.viewer-legend i { width: 12px; height: 8px; display: inline-block; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 0.85rem; pointer-events: none; text-align: center; padding: 20px; }
+#objname { font-family: var(--font-mono); font-weight: 500; }
+
+/* matrix */
+thead tr:first-child th { font-family: var(--font-display); font-size: 0.82rem; color: var(--ink); }
+th.rowname, td.rowname { position: sticky; left: 0; background: var(--surface); text-align: left; padding: 0 10px; font-family: var(--font-mono); font-weight: 400; color: var(--ink); z-index: 1; border-right: 1px solid var(--grid); }
+tr.group td { background: var(--bg); color: var(--muted); text-align: left; padding: 6px 10px; font-size: 0.7rem; letter-spacing: 0.07em; text-transform: uppercase; font-weight: 600; }
+tr.group td.rowname { background: var(--bg); }
+tr.cur td.rowname { background: var(--sel); }
+td.cell { font-family: var(--font-mono); font-variant-numeric: tabular-nums; padding: 6px 5px; min-width: 50px; cursor: pointer; position: relative; border: 1px solid var(--surface); }
+td.cell.best { box-shadow: inset 0 0 0 2px var(--ink); }
+td.cell.extra::after { content: ""; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 8px 8px 0; border-color: transparent var(--critical) transparent transparent; }
+td.cell.none { color: var(--muted); cursor: default; }
+td.cell.failed { color: var(--bad-text); font-family: var(--font-body); font-size: 0.7rem; }
+th.sep, td.sep { border-left: 2px solid var(--grid); }
+th.vn { color: var(--ink); }
+.scale { display: flex; align-items: center; gap: 8px; font-size: 0.76rem; color: var(--ink-2); flex-wrap: wrap; }
+.scale .bar { display: flex; height: 10px; width: 180px; border-radius: 3px; overflow: hidden; }
+.scale .bar span { flex: 1; }
+.corner { width: 0; height: 0; border-style: solid; border-width: 0 9px 9px 0; border-color: transparent var(--critical) transparent transparent; display: inline-block; }
+.bestkey { width: 14px; height: 10px; box-shadow: inset 0 0 0 2px var(--ink); display: inline-block; border-radius: 2px; }
+
+#tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14); border-radius: 8px; padding: 9px 11px; font-size: 0.78rem; max-width: 320px; }
+#tip .h { font-family: var(--font-mono); font-weight: 500; margin-bottom: 5px; }
+#tip table { font-size: 0.76rem; width: auto; }
+#tip td { text-align: left; padding: 1px 10px 1px 0; font-family: var(--font-mono); white-space: normal; }
+#tip td:first-child { font-family: var(--font-body); color: var(--ink-2); white-space: nowrap; }
+#tip .k { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-family: var(--font-body); }
+
+footer { color: var(--muted); font-size: 0.8rem; max-width: 95ch; display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 560px) { h1 { font-size: 1.4rem; } .panel { padding: 14px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">cubespline · grids of trilinear cells</div>
+    <h1>Cubespline Fit Explorer: with and without normals</h1>
+    <p class="lede">Every grid fit made twice, with the same settings: <b>with normals</b> (<code>code/grid_normals</code>, the method
+      as it was on 2026-11-22) and <b>positions only</b> (<code>code/grid</code>, the current method). The 20 example targets and the
+      Stanford bunny and armadillo (clouds of 625 to 40,000 points), on 8³ and 16³ cells; scalar and warp models; chamfer, logistic, ES and GRPO.
+      Both are measured the same way: two-sided RMS distance to the true surface (the exact function, or the scan mesh), in the domain [−1, 1]³.</p>
+    <p class="notice" id="notice" hidden></p>
+  </header>
+
+  <section class="panel" aria-labelledby="h-setup">
+    <div class="panel-head">
+      <h2 id="h-setup">Target and the two setups</h2>
+      <span class="hint">Pick a target here, with ‹ › next to the 3D view, the ← → keys, or a row of the chart.</span>
+    </div>
+    <div class="targetbar">
+      <div class="ctl"><span>Targets</span><div class="seg" id="fam"></div></div>
+      <div class="picker" id="picker"></div>
+      <div class="ctl"><span>Measure</span><div class="seg" id="metric"></div></div>
+    </div>
+    <div class="setup">
+      <div class="key"><span class="dot a"></span>A</div>
+      <div class="row" id="setupA"></div>
+      <div class="key"><span class="dot b"></span>B</div>
+      <div class="row" id="setupB"></div>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-effect">
+    <div class="panel-head">
+      <h2 id="h-effect">What the normals change</h2>
+      <span class="hint" id="effnote"></span>
+    </div>
+    <div class="tablewrap"><table class="effect" id="effect"></table></div>
+  </section>
+
+  <div class="main">
+    <section class="panel" aria-labelledby="h-chart">
+      <div class="panel-head">
+        <h2 id="h-chart">A against B, per target</h2>
+        <span class="hint" id="axisnote"></span>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div id="chart"></div>
+      <div class="summary" id="summary"></div>
+    </section>
+
+    <section class="panel sticky" aria-labelledby="h-view">
+      <div class="panel-head">
+        <div class="viewhead">
+          <button class="btn step" id="prev" type="button" aria-label="previous target">‹</button>
+          <h2 id="h-view"><span id="objname">…</span></h2>
+          <button class="btn step" id="next" type="button" aria-label="next target">›</button>
+        </div>
+        <span class="hint">Drag to turn, scroll or pinch to zoom.</span>
+      </div>
+      <div class="viewer-box" id="vbox">
+        <canvas id="gl" aria-label="3D view of the two fitted surfaces"></canvas>
+        <div class="pane-label" id="labA"></div>
+        <div class="pane-label" id="labB"></div>
+        <div class="loading" id="loading">Loading surfaces…</div>
+      </div>
+      <div class="viewer-bar">
+        <div class="viewer-legend">
+          <span><i style="background: var(--series-a)"></i>fitted surface</span>
+          <span><i style="background: var(--inside)"></i>inside face</span>
+          <span><i style="background: var(--critical)"></i>extra surface piece</span>
+          <span><i style="background: var(--target)"></i>target</span>
+        </div>
+        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap">
+          <label class="check" id="lSurf"><input type="checkbox" id="showSurface"> Target surface</label>
+          <label class="check" id="lPts"><input type="checkbox" id="showPoints"> Target points</label>
+          <button class="btn" id="resetView" type="button">Reset view</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel" aria-labelledby="h-matrix">
+    <div class="panel-head">
+      <h2 id="h-matrix">All fits</h2>
+      <span class="hint">N: with normals, P: positions only. Click a cell to show it as B, shift-click for A.</span>
+    </div>
+    <div class="controls" style="margin-bottom:10px">
+      <div class="ctl"><span>Grid</span><div class="seg" id="tdims"></div></div>
+      <div class="scale" id="scale"></div>
+    </div>
+    <div class="tablewrap"><table id="matrix"></table></div>
+  </section>
+
+  <footer>
+    <p><b>With normals</b>: <code>code/grid_normals/grid_optimize.py</code>, which is <code>code/grid/grid_optimize.py</code> and
+      <code>targets.py</code> of commit 02487f7 (2026-11-22). Chamfer: stage 1 fits h∇f = n at the target points, stage 2 has a normal term
+      and samples its sign-term points along the normals, stage 3 measures fit → target to the nearest point's tangent plane; a point cloud's
+      inside/outside is the side of the nearest point's tangent plane, and logistic, ES and GRPO sample points along the normals. Normals:
+      ∇g for a function; the file's for the example clouds (estimated by PCA of 16 neighbours for sphere_medium_noisy and
+      torus_medium_no_normals, which have none); for the scans, the scan mesh's normals at the points (area-weighted vertex normals,
+      interpolated).</p>
+    <p><b>Positions only</b>: <code>code/grid/grid_optimize.py</code>, the current code. Clouds are read as positions; inside/outside
+      comes from a 26-ray parity vote; stage 1 fits f = y·d at labelled points off the target; stage 3 measures fit → target to the nearest
+      point.</p>
+    <p>All fits: default settings, seed 0, run on one Mac (8 at a time, one thread each), so the fit times compare. Errors are measured
+      in Python for both the same way: at depth 3, 20000 samples of the fit to the true surface (|g|/|∇g| for a function, exact
+      point-to-mesh for a scan) and 20000 samples of the true surface to the fit (exact point-to-mesh); RMS = √((mean d₁² + mean d₂²)/2).
+      A point cloud is judged against the function it was sampled from, a scan against its mesh. Pieces are counted at depth 3; the viewer
+      shows the surface at depth 2 (as the optimizer sees it), its extra pieces in red, stored with Draco at 12 bits.</p>
+    <p><b>Reading the scans.</b> There the fits with normals cover the scan more closely (Target → fit) but make surface where there is
+      none (Fit → target, extra pieces): with normals, a point's side is the side of the nearest cloud point's tangent plane, which is
+      wrong in concave places away from the points; the positions-only method's ray vote does not have that problem. On the convex
+      example shapes the normals help the warp chamfer fits (about 1.2× lower RMS).</p>
+    <p id="built"></p>
+  </footer>
+</div>
+<div id="tip" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/draco/draco_decoder.js"></script>
+<script>
+const DATA = /*@DATA@*/null;
+(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+const domReady = new Promise(res => (document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", res) : res()));
+const nfmt = n => Number(n).toLocaleString("en");
+const cap = s => s[0].toUpperCase() + s.slice(1);
+
+const METHODS = [["chamfer", "Chamfer"], ["logistic", "Logistic"], ["es", "ES"], ["grpo", "GRPO"]];
+const MNAME = Object.fromEntries(METHODS);
+const VARIANTS = [["normals", "With normals"], ["positions", "Positions only"]];
+const VNAME = { normals: "with normals", positions: "positions only" };
+const MODELS = [["scalar", "Scalar"], ["warp", "Warp"]];
+const ALL_DIMS = [8, 16];
+const numbers = (model, d) => (model === "warp" ? 4 : 1) * (d + 1) ** 3;
+
+const FAMS = {
+  function: { label: "Functions", group: "Functions", dims: [8, 16],
+    objs: DATA.functions.map(n => ({ id: `${n}|function`, name: n, kind: "function", label: n })) },
+  points: { label: "Point clouds", group: "Point clouds · 5,000 points", dims: [8, 16],
+    objs: DATA.clouds.map(n => ({ id: `${n}|points`, name: n, kind: "points", label: n })) },
+  scan: { label: "Scans: bunny, armadillo", dims: [8, 16],
+    objs: DATA.scan_shapes.flatMap(s => DATA.scan_sizes.map(n => ({ id: `${s}_${n}|scan`, name: `${s}_${n}`, kind: "scan", shape: s, n,
+      label: `${nfmt(n)} points` }))) },
+};
+const METRICS = {
+  rms: { label: "RMS distance", noun: "RMS distance", get: r => r.rms, axis: "RMS distance to the true surface, world units (log scale)" },
+  rms_cells: { label: "RMS in cells", noun: "RMS distance", get: r => r.rms_cells, axis: "RMS distance in cell widths (log scale)" },
+  tf: { label: "Target → fit", noun: "target → fit RMS distance", get: r => r.rms_tf, axis: "RMS distance from the true surface to the fit: how well it is covered (log scale)" },
+  ft: { label: "Fit → target", noun: "fit → target RMS distance", get: r => r.rms_ft, axis: "RMS distance from the fit to the true surface: surface where there is none (log scale)" },
+  max: { label: "Max distance", noun: "largest distance", get: r => (r.max_ft == null ? null : Math.max(r.max_ft, r.max_tf)), axis: "largest distance either way, world units (log scale)" },
+  time: { label: "Fit time", noun: "fit time", get: r => r.time, axis: "fit time in seconds, one thread (log scale)" },
+};
+const state = {
+  fam: "function", metric: "rms",
+  sel: { function: "sphere_medium|function", points: "sphere_medium|points", scan: "bunny_10000|scan" },
+  A: { model: "warp", dims: 16, method: "chamfer", variant: "normals" },
+  B: { model: "warp", dims: 16, method: "chamfer", variant: "positions" },
+  tdims: 16, showSurface: true, showPoints: false,
+};
+const REC = new Map(DATA.records.map(r => [`${r.name}|${r.kind}|${r.dims}|${r.model}|${r.method}|${r.variant}`, r]));
+const rec = (o, s) => REC.get(`${o.name}|${o.kind}|${s.dims}|${s.model}|${s.method}|${s.variant}`);
+const val = (r, m = state.metric) => (r && !r.failed && !r.empty ? METRICS[m].get(r) : null);
+const setupName = s => `${s.model} · ${s.dims}³ · ${MNAME[s.method]} · ${VNAME[s.variant]}`;
+const fam = () => FAMS[state.fam];
+const curObj = () => fam().objs.find(o => o.id === state.sel[state.fam]) || fam().objs[0];
+const objTitle = o => (o.kind === "scan" ? `${o.shape} · ${nfmt(o.n)} points` : `${o.name}${o.kind === "points" ? " (point cloud)" : ""}`);
+
+function fmt(v, m = state.metric) {
+  if (v == null || !isFinite(v)) return "–";
+  if (m === "time") return v < 10 ? `${v.toFixed(1)} s` : `${Math.round(v)} s`;
+  if (m === "rms_cells") return v >= 0.01 ? v.toFixed(3) : v.toExponential(1);
+  return v.toExponential(1);
+}
+const short = (v, m = state.metric) => (m === "time" ? (v < 10 ? v.toFixed(1) : String(Math.round(v))) : fmt(v, m));
+
+/* ---------- controls ---------- */
+function segEl(items, current, onPick, disabled = () => false, label = "", cls = "") {
+  const el = document.createElement("div");
+  el.className = `seg ${cls}`; el.setAttribute("role", "group"); if (label) el.setAttribute("aria-label", label);
+  for (const [value, text, title] of items) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = text; if (title) b.title = title;
+    b.setAttribute("aria-pressed", String(String(value) === String(current)));
+    b.disabled = disabled(value);
+    b.addEventListener("click", () => onPick(value));
+    el.appendChild(b);
+  }
+  return el;
+}
+function setSeg(host, ...args) { host.replaceWith(Object.assign(segEl(...args), { id: host.id })); }
+function ctl(label, el) {
+  const box = document.createElement("div"); box.className = "ctl";
+  const s = document.createElement("span"); s.textContent = label;
+  box.append(s, el); return box;
+}
+function mini(label, el) {
+  const box = document.createElement("div"); box.className = "mini";
+  const s = document.createElement("span"); s.textContent = label;
+  box.append(s, el); return box;
+}
+function setFam(f) {
+  if (state.fam === f) return;
+  state.fam = f;
+  const ok = FAMS[f].dims;
+  for (const s of [state.A, state.B]) if (!ok.includes(s.dims)) s.dims = 16;
+  if (!ok.includes(state.tdims)) state.tdims = state.A.dims;
+  state.showSurface = f !== "points"; state.showPoints = f === "points";
+  update();
+}
+function selectObj(id) {
+  state.sel[state.fam] = id;
+  renderPicker(); renderChart(); renderMatrix(); loadViewer();
+}
+function step(d) {
+  const list = fam().objs, i = list.indexOf(curObj());
+  selectObj(list[(i + d + list.length) % list.length].id);
+}
+function renderPicker() {
+  setSeg($("fam"), Object.entries(FAMS).map(([k, f]) => [k, f.label]), state.fam, setFam, () => false, "target family");
+  const host = $("picker"); host.innerHTML = "";
+  const o = curObj();
+  if (state.fam === "scan") {
+    host.append(ctl("Scan", segEl(DATA.scan_shapes.map(s => [s, cap(s)]), o.shape, v => selectObj(`${v}_${o.n}|scan`), () => false, "scan")));
+    host.append(ctl("Points in the cloud", segEl(DATA.scan_sizes.map(n => [n, nfmt(n)]), o.n, v => selectObj(`${o.shape}_${v}|scan`), () => false, "points")));
+  } else {
+    host.append(ctl("Target", segEl(fam().objs.map(x => [x.id, x.label]), o.id, selectObj, () => false, "target", "names")));
+  }
+}
+function renderSetup(which) {
+  const s = state[which], host = $(`setup${which}`);
+  host.innerHTML = "";
+  const set = (field, v) => { s[field] = field === "dims" ? Number(v) : v; if (field === "dims" && which === "A") state.tdims = Number(v); update(); };
+  host.append(mini("Model", segEl(MODELS, s.model, v => set("model", v), () => false, `${which} model`)));
+  host.append(mini("Grid", segEl(ALL_DIMS.map(d => [d, `${d}³`, ""]), s.dims,
+    v => set("dims", v), v => !fam().dims.includes(+v), `${which} grid`)));
+  host.append(mini("Method", segEl(METHODS, s.method, v => set("method", v), () => false, `${which} method`)));
+  host.append(mini("Normals", segEl(VARIANTS, s.variant, v => set("variant", v), () => false, `${which} normals`)));
+  const n = document.createElement("span"); n.className = "numbers";
+  n.textContent = `${nfmt(numbers(s.model, s.dims))} numbers`;
+  host.append(n);
+  if (which === "B") {
+    const b1 = document.createElement("button"); b1.className = "btn"; b1.type = "button";
+    b1.textContent = "A with the other normals";
+    b1.addEventListener("click", () => { state.B = { ...state.A, variant: state.A.variant === "normals" ? "positions" : "normals" }; update(); });
+    const b2 = document.createElement("button"); b2.className = "btn"; b2.type = "button"; b2.textContent = "Swap A and B";
+    b2.addEventListener("click", () => { [state.A, state.B] = [state.B, state.A]; update(); });
+    host.append(b1, b2);
+  }
+}
+function renderControls() {
+  renderPicker();
+  setSeg($("metric"), Object.entries(METRICS).map(([k, m]) => [k, m.label]), state.metric, v => { state.metric = v; update(); }, () => false, "measure");
+  renderSetup("A"); renderSetup("B");
+  setSeg($("tdims"), ALL_DIMS.map(d => [d, `${d}³`]), state.tdims, v => { state.tdims = +v; renderMatrix(); }, v => !fam().dims.includes(+v), "table grid");
+}
+
+/* ---------- tooltip ---------- */
+const tip = $("tip");
+function showTip(html, ev) {
+  tip.innerHTML = html; tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+  tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${Math.max(8, y)}px`;
+}
+const hideTip = () => { tip.hidden = true; };
+function recRows(r, o) {
+  if (!r) return "<tr><td colspan=2>not run (yet)</td></tr>";
+  if (r.failed) return `<tr><td colspan=2 style="color:var(--bad-text)">⚠ ${r.failed}</td></tr>`;
+  if (r.empty) return `<tr><td colspan=2 style="color:var(--bad-text)">⚠ no surface</td></tr>`;
+  const ref = o && o.kind === "scan" ? "the scan" : "the exact surface";
+  const rows = [
+    [`RMS to ${ref}`, `${fmt(r.rms, "rms")} (${fmt(r.rms_cells, "rms_cells")} cells)`],
+    ["RMS fit → target", fmt(r.rms_ft, "rms")], ["RMS target → fit", fmt(r.rms_tf, "rms")],
+    ["max fit → target", fmt(r.max_ft, "rms")], ["max target → fit", fmt(r.max_tf, "rms")],
+    ["surface pieces", `${r.pieces ?? "–"}${r.pieces > 1 ? " ⚠" : ""}`],
+    ["watertight", r.watertight ? "yes" : "no"], ["fit time", fmt(r.time, "time")],
+    ["triangles (depth 3)", nfmt(r.faces)],
+  ];
+  if (r.accuracy != null) rows.push(["accuracy", `${(100 * r.accuracy).toFixed(2)} %`]);
+  if (r.max_disp != null) rows.push(["largest displacement", `${r.max_disp.toFixed(2)} cells`]);
+  if (r.warp_stage_kept != null) rows.push(["warp Sampson stage", r.warp_stage_kept ? "kept" : "rejected"]);
+  return rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
+}
+
+/* ---------- what the normals change ---------- */
+function gmean(xs) { return xs.length ? Math.exp(xs.reduce((s, q) => s + Math.log(q), 0) / xs.length) : null; }
+function renderEffect() {
+  const f = fam(), m = state.metric;
+  let h = `<thead><tr><th class="rowname">model · method</th>`;
+  for (const d of f.dims) h += `<th class="sep">${d}³ cells</th>`;
+  h += `</tr></thead><tbody>`;
+  for (const [model] of MODELS) {
+    for (const [method, mname] of METHODS) {
+      h += `<tr><td class="rowname">${model} · ${mname}</td>`;
+      for (const d of f.dims) {
+        const sN = { model, dims: d, method, variant: "normals" }, sP = { ...sN, variant: "positions" };
+        const qs = [];
+        let lowerN = 0, lowerP = 0, piecesN = 0, piecesP = 0, failN = 0, failP = 0;
+        for (const o of f.objs) {
+          const rn = rec(o, sN), rp = rec(o, sP);
+          if (rn && rn.pieces > 1) piecesN++;
+          if (rp && rp.pieces > 1) piecesP++;
+          if (rn && (rn.failed || rn.empty)) failN++;
+          if (rp && (rp.failed || rp.empty)) failP++;
+          const vn = val(rn), vp = val(rp);
+          if (vn > 0 && vp > 0) { const q = vp / vn; qs.push(q); if (q > 1.05) lowerN++; else if (q < 0.95) lowerP++; }
+        }
+        const sel = state.A.variant === "normals" && state.B.variant === "positions" && ["model", "dims", "method"].every(k => state.A[k] === sN[k] && state.B[k] === sN[k]);
+        if (!qs.length) { h += `<td class="eff none sep">–</td>`; continue; }
+        const g = gmean(qs), up = g > 1.05, down = g < 0.95;
+        const color = up ? "var(--bad-text)" : down ? "var(--good-text)" : "var(--ink-2)";
+        const pcs = piecesN || piecesP || failN || failP
+          ? `<div class="p">extra pieces N ${piecesN} · P ${piecesP}${failN || failP ? ` · failed N ${failN} · P ${failP}` : ""}</div>` : "";
+        h += `<td class="eff sep${sel ? " sel" : ""}" tabindex="0" data-m="${model}" data-d="${d}" data-x="${method}">
+          <div class="q" style="color:${color}">${up ? "▲" : down ? "▼" : "·"} ×${g < 10 ? g.toFixed(2) : g.toFixed(0)}</div>
+          <div class="s">normals lower on ${lowerN} of ${qs.length}${lowerP ? `, higher on ${lowerP}` : ""}</div>${pcs}</td>`;
+      }
+      h += `</tr>`;
+    }
+  }
+  $("effect").innerHTML = h + "</tbody>";
+  $("effnote").textContent = `Positions only ÷ with normals: geometric mean of the ${METRICS[m].noun} over the ${f.objs.length} targets. `
+    + `▲ above 1: higher without normals. Click a cell to compare that setup below.`;
+}
+$("effect").addEventListener("click", ev => {
+  const td = ev.target.closest("td.eff[data-m]"); if (!td) return;
+  state.A = { model: td.dataset.m, dims: +td.dataset.d, method: td.dataset.x, variant: "normals" };
+  state.B = { ...state.A, variant: "positions" };
+  state.tdims = state.A.dims;
+  update();
+});
+$("effect").addEventListener("keydown", ev => { if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches("td.eff[data-m]")) { ev.preventDefault(); ev.target.click(); } });
+
+/* ---------- compare chart ---------- */
+function niceTicks(lo, hi) {
+  const out = [];
+  for (let k = Math.floor(Math.log10(lo)) - 1; k <= Math.ceil(Math.log10(hi)) + 1; k++)
+    for (const f of [1, 2, 5]) { const v = f * 10 ** k; if (v >= lo * 0.999 && v <= hi * 1.001) out.push(v); }
+  if (out.length > 9) return out.filter(v => /^1/.test(v.toExponential()));
+  return out;
+}
+function tickLabel(v, m) {
+  if (m === "time") return `${+v.toPrecision(1)} s`;
+  if (v >= 0.001) return String(+v.toPrecision(1));
+  return v.toExponential(0);
+}
+function chartGroups() {
+  const f = fam();
+  if (state.fam === "scan") return DATA.scan_shapes.map(s => [cap(s), f.objs.filter(o => o.shape === s)]);
+  return [[f.group, f.objs]];
+}
+function renderChart() {
+  const host = $("chart"), m = state.metric, cur = curObj();
+  const W = Math.max(300, host.clientWidth);
+  const narrow = W < 460;
+  const labelW = narrow ? 128 : 178, ratioW = narrow ? 52 : 66;
+  const x0 = labelW + 10, x1 = W - ratioW - 10;
+  const rowH = 26, headH = 28, top = 26;
+  const groups = chartGroups();
+  const vals = [];
+  for (const [, list] of groups) for (const o of list) for (const s of [state.A, state.B]) { const v = val(rec(o, s)); if (v > 0) vals.push(v); }
+  if (!vals.length) { host.innerHTML = `<p class="hint">No fits for this choice yet.</p>`; $("summary").innerHTML = ""; $("legend").innerHTML = ""; return; }
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = Math.max(0.06, (Math.log10(hi) - Math.log10(lo)) * 0.06);
+  lo = 10 ** (Math.log10(lo) - pad); hi = 10 ** (Math.log10(hi) + pad);
+  if (hi / lo < 4) { const c = Math.sqrt(hi * lo); lo = c / 2; hi = c * 2; }
+  const X = v => x0 + (Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo)) * (x1 - x0);
+  let y = top; const rows = [];
+  for (const [title, list] of groups) { rows.push({ head: title, y }); y += headH; for (const o of list) { rows.push({ o, y }); y += rowH; } }
+  const H = y + 8;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H);
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${METRICS[m].label} per target, A against B`);
+  const el = (tag, attrs, parent = svg) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+  for (const t of niceTicks(lo, hi)) {
+    const tx = X(t);
+    el("line", { x1: tx, x2: tx, y1: top - 4, y2: H - 8, stroke: css("--grid"), "stroke-width": 1 });
+    el("text", { x: tx, y: top - 10, "text-anchor": "middle", "font-size": 11, fill: css("--muted") }).textContent = tickLabel(t, m);
+  }
+  el("text", { x: W - 4, y: top - 10, "text-anchor": "end", "font-size": 11, fill: css("--muted") }).textContent = "B ÷ A";
+  let better = 0, worse = 0, even = 0; const ratios = [];
+  for (const r of rows) {
+    if (r.head) {
+      el("text", { x: 0, y: r.y + 19, "font-size": 11, "font-weight": 600, fill: css("--muted"), "letter-spacing": "0.06em" }).textContent = r.head.toUpperCase();
+      continue;
+    }
+    const o = r.o, ra = rec(o, state.A), rb = rec(o, state.B), va = val(ra), vb = val(rb);
+    const g = el("g", { class: "rowhit", tabindex: 0, role: "button", "aria-label": `${objTitle(o)}: A ${fmt(va)}, B ${fmt(vb)}` });
+    const sel = o.id === cur.id;
+    const bg = el("rect", { x: 0, y: r.y, width: W, height: rowH, rx: 5, fill: sel ? css("--sel") : "transparent" }, g);
+    el("text", { x: 8, y: r.y + 17, "font-size": narrow ? 11 : 12, fill: css("--ink"), "font-family": "JetBrains Mono, ui-monospace, monospace" }, g)
+      .textContent = narrow ? o.label.replace("_no_normals", "_nn").replace("_medium", "_med") : o.label;
+    const cy = r.y + rowH / 2;
+    if (va > 0 && vb > 0) el("line", { x1: X(va), x2: X(vb), y1: cy, y2: cy, stroke: css("--axis"), "stroke-width": 2, "stroke-linecap": "round" }, g);
+    const dot = (v, rr, color) => {
+      if (!(v > 0)) return;
+      const extra = rr && rr.pieces > 1;
+      el("circle", { cx: X(v), cy, r: 7, fill: css("--surface") }, g);
+      el("circle", { cx: X(v), cy, r: extra ? 4 : 5, fill: extra ? css("--surface") : color, stroke: color, "stroke-width": extra ? 2.5 : 0 }, g);
+    };
+    dot(va, ra, css("--series-a")); dot(vb, rb, css("--series-b"));
+    if (va > 0 && vb > 0) {
+      const q = vb / va; ratios.push(q);
+      const good = q < 0.95, bad = q > 1.05;
+      if (good) better++; else if (bad) worse++; else even++;
+      el("text", { x: W - 4, y: r.y + 17, "text-anchor": "end", "font-size": 12, "font-family": "JetBrains Mono, ui-monospace, monospace",
+        fill: good ? css("--good-text") : bad ? css("--bad-text") : css("--ink-2") }, g)
+        .textContent = `${good ? "▼" : bad ? "▲" : "·"}${q < 10 ? q.toFixed(2) : q.toFixed(0)}`;
+    } else if ((ra && (ra.failed || ra.empty)) || (rb && (rb.failed || rb.empty))) {
+      el("text", { x: W - 4, y: r.y + 17, "text-anchor": "end", "font-size": 11, fill: css("--bad-text") }, g)
+        .textContent = `⚠ ${ra && (ra.failed || ra.empty) ? "A" : "B"} failed`;
+    }
+    g.addEventListener("mouseenter", () => { if (!sel) bg.setAttribute("fill", css("--hover")); });
+    g.addEventListener("mouseleave", () => { bg.setAttribute("fill", sel ? css("--sel") : "transparent"); hideTip(); });
+    g.addEventListener("mousemove", ev => showTip(
+      `<div class="h">${objTitle(o)}</div>
+       <table><tr><td colspan=2><span class="k"><span class="dot a"></span>A · ${setupName(state.A)}</span></td></tr>${recRows(ra, o)}
+       <tr><td colspan=2 style="padding-top:6px"><span class="k"><span class="dot b"></span>B · ${setupName(state.B)}</span></td></tr>${recRows(rb, o)}</table>`, ev));
+    const pick = () => { selectObj(o.id); if (innerWidth <= 1080) $("vbox").scrollIntoView({ behavior: "smooth", block: "center" }); };
+    g.addEventListener("click", pick);
+    g.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+  }
+  host.innerHTML = ""; host.appendChild(svg);
+  $("axisnote").textContent = METRICS[m].axis;
+  $("legend").innerHTML = `<span><span class="dot a"></span>A · ${setupName(state.A)}</span>
+    <span><span class="dot b"></span>B · ${setupName(state.B)}</span>
+    <span><span class="ring"></span>hollow: more than one surface piece</span>`;
+  const gm = gmean(ratios);
+  $("summary").innerHTML = ratios.length
+    ? `<span>B lower on <b>${better}</b> of ${ratios.length}</span><span>higher on <b>${worse}</b></span><span>within 5 %: <b>${even}</b></span>
+       <span>B ÷ A, geometric mean: <b>${gm.toFixed(2)}</b></span>` : "";
+}
+
+/* ---------- matrix ---------- */
+const RAMP = ["#cde2fb", "#b7d3f6", "#9ec5f4", "#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6", "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"];
+const isDark = () => document.documentElement.getAttribute("data-theme") === "dark" ||
+  (document.documentElement.getAttribute("data-theme") !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+function rampColor(t) {
+  const i = Math.max(0, Math.min(RAMP.length - 1, Math.round(t * (RAMP.length - 1))));
+  const idx = isDark() ? RAMP.length - 1 - i : i;
+  return { bg: RAMP[idx], fg: idx >= 6 ? "#ffffff" : "#0b0b0b" };
+}
+const matrixCols = () => {
+  const cols = [];
+  for (const [model] of MODELS) for (const [method] of METHODS) for (const [variant] of VARIANTS) cols.push({ dims: state.tdims, model, method, variant });
+  return cols;
+};
+function renderMatrix() {
+  const m = state.metric, f = fam(), cols = matrixCols(), cur = curObj();
+  const vals = [];
+  for (const o of f.objs) for (const c of cols) { const v = val(rec(o, c)); if (v > 0) vals.push(v); }
+  if (!vals.length) { $("matrix").innerHTML = `<tbody><tr><td class="hint" style="padding:10px">No fits at ${state.tdims}³ yet.</td></tr></tbody>`; $("scale").innerHTML = ""; return; }
+  const lmin = Math.log10(Math.min(...vals)), lmax = Math.log10(Math.max(...vals));
+  const T = v => (Math.log10(v) - lmin) / Math.max(1e-9, lmax - lmin);
+  const nm = METHODS.length * VARIANTS.length;
+  let h = `<thead><tr><th class="rowname" rowspan="3">target</th>`;
+  for (const [model] of MODELS) h += `<th colspan="${nm}" class="sep">${model} · ${nfmt(numbers(model, state.tdims))} numbers</th>`;
+  h += `</tr><tr>`;
+  for (const [model] of MODELS) for (const [, mname] of METHODS) h += `<th colspan="2" class="${mname === METHODS[0][1] ? "sep" : ""}">${mname}</th>`;
+  h += `</tr><tr>`;
+  cols.forEach((c, i) => { h += `<th class="vn ${i % nm === 0 ? "sep" : ""}" title="${VNAME[c.variant]}">${c.variant === "normals" ? "N" : "P"}</th>`; });
+  h += `</tr></thead><tbody>`;
+  for (const [title, list] of chartGroups()) {
+    h += `<tr class="group"><td class="rowname">${title}</td><td colspan="${cols.length}"></td></tr>`;
+    for (const o of list) {
+      const vs = cols.map(c => val(rec(o, c)));
+      const ok = vs.filter(v => v > 0), best = ok.length ? Math.min(...ok) : null;
+      h += `<tr class="${o.id === cur.id ? "cur" : ""}"><td class="rowname">${o.label}</td>`;
+      cols.forEach((c, i) => {
+        const r = rec(o, c), v = vs[i], sep = i % nm === 0 ? "sep" : "";
+        if (r && (r.failed || r.empty)) { h += `<td class="cell none failed ${sep}" data-o="${o.id}" data-c="${i}">failed</td>`; return; }
+        if (!(v > 0)) { h += `<td class="cell none ${sep}">–</td>`; return; }
+        const col = rampColor(T(v));
+        const cls = ["cell", sep, v === best ? "best" : "", r.pieces > 1 ? "extra" : ""].join(" ");
+        h += `<td class="${cls}" tabindex="0" data-o="${o.id}" data-c="${i}" style="background:${col.bg};color:${col.fg}">${short(v)}</td>`;
+      });
+      h += `</tr>`;
+    }
+  }
+  $("matrix").innerHTML = h + "</tbody>";
+  const stops = RAMP.map((_, i) => `<span style="background:${rampColor(i / (RAMP.length - 1)).bg}"></span>`).join("");
+  $("scale").innerHTML = `<span>${METRICS[m].label}</span><span class="mono">${fmt(10 ** lmin)}</span><span class="bar">${stops}</span>
+    <span class="mono">${fmt(10 ** lmax)}</span><span>(log scale)</span>
+    <span style="margin-left:10px"><span class="bestkey"></span> lowest in the row</span>
+    <span><span class="corner"></span> more than one surface piece</span>`;
+}
+$("matrix").addEventListener("click", ev => {
+  const td = ev.target.closest("td.cell[data-o]"); if (!td || td.classList.contains("failed")) return;
+  const c = matrixCols()[+td.dataset.c];
+  state[ev.shiftKey ? "A" : "B"] = { model: c.model, dims: c.dims, method: c.method, variant: c.variant };
+  state.sel[state.fam] = td.dataset.o;
+  update();
+  $("vbox").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+$("matrix").addEventListener("keydown", ev => { if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches("td.cell[data-o]")) { ev.preventDefault(); ev.target.click(); } });
+$("matrix").addEventListener("mousemove", ev => {
+  const td = ev.target.closest("td.cell[data-o]"); if (!td) return hideTip();
+  const c = matrixCols()[+td.dataset.c], o = fam().objs.find(x => x.id === td.dataset.o);
+  showTip(`<div class="h">${objTitle(o)}</div><div style="margin-bottom:4px">${setupName(c)}</div><table>${recRows(rec(o, c), o)}</table>`, ev);
+});
+$("matrix").addEventListener("mouseleave", hideTip);
+
+/* ---------- stored surfaces (Draco, inside this file) ---------- */
+let dracoP = null;
+function draco() {                       // resolves to { D }: the module has a .then of its own, so a promise must not return it
+  if (!dracoP) dracoP = new Promise((res, rej) => {
+    if (typeof DracoDecoderModule === "undefined") { rej(new Error("the Draco decoder did not load (it comes from cdn.jsdelivr.net)")); return; }
+    DracoDecoderModule({ onModuleLoaded: D => res({ D }) });
+  });
+  return dracoP;
+}
+const bytesOf = b64 => { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return u8; };
+async function blobBytes(id) {
+  await domReady;
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`data block ${id} is missing`);
+  return bytesOf(el.textContent);
+}
+function decodeDraco(D, u8) {
+  const buffer = new D.DecoderBuffer(); buffer.Init(new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength), u8.byteLength);
+  const dec = new D.Decoder(), mesh = new D.Mesh(), st = dec.DecodeBufferToMesh(buffer, mesh);
+  if (!st.ok()) throw new Error(`Draco: ${st.error_msg()}`);
+  const nf = mesh.num_faces(), nv = mesh.num_points();
+  const fb = nf * 12, fp = D._malloc(fb); dec.GetTrianglesUInt32Array(mesh, fb, fp);
+  const F = new Uint32Array(D.HEAPF32.buffer, fp, nf * 3).slice(); D._free(fp);
+  const attr = dec.GetAttribute(mesh, dec.GetAttributeId(mesh, D.POSITION)), pb = nv * 12, pp = D._malloc(pb);
+  dec.GetAttributeDataArrayForAllPoints(mesh, attr, D.DT_FLOAT32, pb, pp);
+  const P = new Float32Array(D.HEAPF32.buffer, pp, nv * 3).slice(); D._free(pp);
+  D.destroy(mesh); D.destroy(dec); D.destroy(buffer);
+  return { P, F };
+}
+const geoms = new Map();                 // blob id -> Promise<BufferGeometry>
+function remember(id, make) {
+  if (!geoms.has(id)) {
+    const p = make(); geoms.set(id, p);
+    p.catch(() => geoms.delete(id));
+    if (geoms.size > 80) { const [old] = geoms.keys(); geoms.get(old).then(g => g.dispose()).catch(() => {}); geoms.delete(old); }
+  }
+  return geoms.get(id);
+}
+const meshGeom = id => remember(id, async () => {
+  const [u8, { D }] = await Promise.all([blobBytes(id), draco()]);
+  const m = decodeDraco(D, u8), g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(m.P, 3));
+  g.setIndex(new THREE.BufferAttribute(m.F, 1));
+  g.computeVertexNormals();
+  return g;
+});
+const pointsGeom = id => remember(id, async () => {
+  const u8 = await blobBytes(id), q = new Uint16Array(u8.buffer, u8.byteOffset, u8.byteLength / 2), p = new Float32Array(q.length);
+  for (let i = 0; i < q.length; i++) p[i] = -1 + (q[i] / 65535) * 2;
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(p, 3));
+  return g;
+});
+
+/* ---------- 3D viewer ---------- */
+const canvas = $("gl"), vbox = $("vbox");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+renderer.setScissorTest(true);
+const camera = new THREE.PerspectiveCamera(32, 1, 0.05, 50);
+camera.up.set(0, 0, 1);
+const HOME = new THREE.Vector3(2.3, -2.9, 1.8);
+camera.position.copy(HOME);
+const controls = new THREE.OrbitControls(camera, canvas);
+controls.enableDamping = false; controls.rotateSpeed = 0.8;
+const panes = { A: new THREE.Scene(), B: new THREE.Scene() };
+const light = new THREE.DirectionalLight(0xffffff, 0.85);
+let layout = { stacked: false, w: 0, h: 0 };
+function mats() {
+  const c = n => new THREE.Color(css(n));
+  return {
+    out: new THREE.MeshStandardMaterial({ color: c("--series-a"), roughness: 0.55, metalness: 0.05, side: THREE.FrontSide }),
+    inn: new THREE.MeshStandardMaterial({ color: c("--inside"), roughness: 0.8, side: THREE.BackSide }),
+    extra: new THREE.MeshStandardMaterial({ color: c("--critical"), roughness: 0.5, side: THREE.DoubleSide }),
+    target: new THREE.MeshBasicMaterial({ color: c("--target"), wireframe: true, transparent: true, opacity: 0.3, depthWrite: false }),
+    targetFaint: new THREE.MeshBasicMaterial({ color: c("--target"), wireframe: true, transparent: true, opacity: 0.1, depthWrite: false }),
+    points: new THREE.PointsMaterial({ color: c("--target"), size: 2, sizeAttenuation: false, transparent: true, opacity: 0.8 }),
+    box: new THREE.LineBasicMaterial({ color: c("--axis") }),
+  };
+}
+let M = mats();
+for (const s of Object.values(panes)) s.add(new THREE.HemisphereLight(0xffffff, 0x404858, 0.55));
+const boxLines = () => new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2, 2, 2)), M.box);
+const clearScene = scene => { for (const ch of [...scene.children]) if (!ch.isLight) scene.remove(ch); };
+function paneLabel(which, s, r) {
+  const el = $(which === "A" ? "labA" : "labB");
+  const warn = !r ? `<div class="warn">not run (yet)</div>` : r.failed ? `<div class="warn">⚠ ${r.failed}</div>` : r.empty ? `<div class="warn">⚠ no surface</div>`
+    : r.pieces > 1 ? `<div class="warn">⚠ ${r.pieces} surface pieces</div>` : "";
+  el.innerHTML = `<div class="t"><span class="dot ${which.toLowerCase()}"></span>${which} · ${setupName(s)}</div>
+    <div class="s">${r && !r.failed && !r.empty ? `RMS ${fmt(r.rms, "rms")} · ${fmt(r.rms_cells, "rms_cells")} cells` : ""}</div>${warn}`;
+}
+function renderTargetChecks() {
+  const t = DATA.targets[curObj().id] || {};
+  for (const [box, lab, has, on] of [["showSurface", "lSurf", !!t.surface, state.showSurface], ["showPoints", "lPts", !!t.points, state.showPoints]]) {
+    $(box).disabled = !has; $(box).checked = has && on; $(lab).classList.toggle("off", !has);
+  }
+}
+let loadToken = 0;
+async function loadViewer() {
+  const token = ++loadToken, o = curObj(), t = DATA.targets[o.id] || {};
+  $("objname").textContent = objTitle(o);
+  renderTargetChecks();
+  $("loading").hidden = false; $("loading").textContent = "Loading surfaces…";
+  let parts, surf = null, pts = null;
+  try {
+    parts = await Promise.all(["A", "B"].map(async which => {
+      const r = rec(o, state[which]);
+      const ok = r && !r.failed && !r.empty;
+      return { which, r, main: ok && r.mesh_main ? await meshGeom(r.mesh_main) : null, extra: ok && r.mesh_extra ? await meshGeom(r.mesh_extra) : null };
+    }));
+    if (state.showSurface && t.surface) surf = await meshGeom(t.surface);
+    if (state.showPoints && t.points) pts = await pointsGeom(t.points);
+  } catch (e) {
+    if (token === loadToken) $("loading").textContent = `Could not show the surfaces: ${e.message}`;
+    return;
+  }
+  if (token !== loadToken) return;
+  for (const { which, r, main, extra } of parts) {
+    const scene = panes[which];
+    clearScene(scene);
+    const g = new THREE.Group();
+    if (o.kind === "scan") g.rotation.x = Math.PI / 2;        // the scans are y-up, the viewer z-up: stand them upright
+    scene.add(g);
+    g.add(boxLines());
+    if (main) { g.add(new THREE.Mesh(main, M.out)); g.add(new THREE.Mesh(main, M.inn)); }
+    if (extra) g.add(new THREE.Mesh(extra, M.extra));
+    if (surf) g.add(new THREE.Mesh(surf, o.kind === "scan" ? M.targetFaint : M.target));   // the scan mesh is dense
+    if (pts) g.add(new THREE.Points(pts, M.points));
+    paneLabel(which, state[which], r);
+  }
+  $("loading").hidden = true;
+  draw();
+}
+function resize() {
+  const w = vbox.clientWidth, stacked = w < 560;
+  const paneH = stacked ? Math.round(Math.min(320, w * 0.78)) : Math.round(Math.min(460, Math.max(300, w * 0.5)));
+  const h = stacked ? paneH * 2 : paneH;
+  layout = { stacked, w, h };
+  renderer.setSize(w, h, false);
+  canvas.style.height = `${h}px`;
+  const la = $("labA"), lb = $("labB");
+  la.style.left = "0"; la.style.top = "0";
+  if (stacked) { lb.style.left = "0"; lb.style.top = `${paneH}px`; la.style.maxWidth = lb.style.maxWidth = "100%"; }
+  else { lb.style.left = "50%"; lb.style.top = "0"; la.style.maxWidth = lb.style.maxWidth = "48%"; }
+  draw();
+}
+function draw() {
+  const { stacked, w, h } = layout;
+  if (!w) return;
+  const pw = stacked ? w : w / 2, ph = stacked ? h / 2 : h;
+  camera.aspect = pw / ph; camera.updateProjectionMatrix();
+  const bg = new THREE.Color(css("--surface"));
+  for (const [i, which] of ["A", "B"].entries()) {
+    const x = stacked ? 0 : i * pw, yTop = stacked ? i * ph : 0, y = h - yTop - ph;
+    renderer.setViewport(x, y, pw, ph); renderer.setScissor(x, y, pw, ph);
+    renderer.setClearColor(bg, 1);
+    light.position.copy(camera.position).add(new THREE.Vector3(0.6, 0.4, 1.2));
+    panes[which].add(light);
+    renderer.render(panes[which], camera);
+  }
+}
+controls.addEventListener("change", draw);
+$("resetView").addEventListener("click", () => { camera.position.copy(HOME); controls.target.set(0, 0, 0); controls.update(); draw(); });
+$("showSurface").addEventListener("change", e => { state.showSurface = e.target.checked; loadViewer(); });
+$("showPoints").addEventListener("change", e => { state.showPoints = e.target.checked; loadViewer(); });
+$("prev").addEventListener("click", () => step(-1));
+$("next").addEventListener("click", () => step(1));
+document.addEventListener("keydown", ev => {
+  if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+  if (ev.target.closest && ev.target.closest("input, select, textarea, td.cell, td.eff, .rowhit")) return;
+  if (ev.key === "ArrowLeft") { ev.preventDefault(); step(-1); }
+  else if (ev.key === "ArrowRight") { ev.preventDefault(); step(1); }
+});
+new ResizeObserver(resize).observe(vbox);
+
+function onTheme() { M = mats(); renderChart(); renderMatrix(); loadViewer(); }
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onTheme);
+new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+/* ---------- boot ---------- */
+function update() { renderControls(); renderEffect(); renderChart(); renderMatrix(); loadViewer(); }
+let chartW = 0;
+new ResizeObserver(() => { const w = $("chart").clientWidth; if (Math.abs(w - chartW) > 2) { chartW = w; renderChart(); } }).observe($("chart"));
+const nf = DATA.records.filter(r => !r.failed).length, nfail = DATA.records.filter(r => r.failed).length;
+$("built").textContent = `Built ${DATA.built}: ${nf} fits${nfail ? `, ${nfail} failed` : ""}${DATA.pending ? `, ${DATA.pending} not run yet` : ""}.`;
+if (DATA.pending) { $("notice").hidden = false; $("notice").textContent = `${DATA.pending} of the ${DATA.pending + DATA.records.length} fits are not in this page yet (shown as –).`; }
+update();
+})();
+</script>
+<!--@BLOBS@-->
+</body>
+</html>

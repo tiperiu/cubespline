@@ -8,20 +8,34 @@ read the relevant section before changing a part of the code.
 ## Layout and running
 
 - `code/core` (single cube: `cube.py`, `marching.py`, `box.py`, `geometry.py`, `paths.py`),
-  `code/optimization` (single-cube optimizers), `code/grid` (grids of cubes),
+  `code/optimization` (single-cube optimizers), `code/grid` (grids of cubes, positions only),
+  `code/grid_normals` (the grid fit with normals, kept apart: see Decisions), `code/explorer`
+  (runs both grid methods on every target, `run_fits.py`, and builds the fit explorer page,
+  `build_page.py` + `page.html`),
   `code/visualization` (Polyscope viewers, `grid_overview.py` renders images without a
-  window), `code/tests`.
+  window), `code/compress` (grid fits as short videos through ffmpeg, README "Grids as
+  video"), `code/tests`. Not `code/compression`: Python 3.14 has a standard-library
+  package of that name (`compression.zstd`).
 - `examples/functions/*.py` (each defines `g(X)`, negative inside, optional `NAME`) and
   `examples/point_clouds/*.xyz` (written by `code/grid/make_examples.py`).
 - Run scripts from the project folder, e.g. `python code/grid/grid_optimize.py ...`.
   Each script puts `code/` on `sys.path` itself; modules import as packages
   (`from core.cube import Cube`, `from grid.grid import Grid`).
-- Tests: `python -m pytest code/tests -q` (55 tests, about 1 min);
+- Tests: `python -m pytest code/tests -q` (69 tests, about 1 min);
   `python code/tests/test_grid.py` for the grid only (about 30 s).
 - Python: use `.venv/bin/python` (or activate `.venv`); the `python` on PATH is miniconda
   without torch.
 - Outputs: single-cube fits go to `data/fits/`, grid fits to `data/fits/grid/`
   (`<target>[_cloud]__<model>__<method>__<cells>.json`), overview images there too.
+  The 32³ Stanford fits (bunny, armadillo; 625-40000 points) are in
+  `data/work/stanford/fits`, their clouds in `data/work/stanford`; video results in
+  `data/compression` (viewer: `grid_video_viewer.html`, from `code/compress/viewer_page.py`; the triangle-mesh
+  baseline `mesh_baseline.json`/`.png` from `mesh_baseline.py`, and `grid_vs_mesh.html` + `grid_vs_mesh_files/` from
+  `compare_page.py`: Python computes everything, the page only shows it). In scripts that use pymeshlab, import torch first. Load fits with `grid_optimize.load_fit`, do not refit.
+  Fits with normals go to `data/fits/grid_normals/`. The fit explorer (both methods, 896 fits, 8³ and 16³, not 32³):
+  fits in `data/explorer/fits/{normals,positions}/`, measurements in `data/explorer/measured/`, the page
+  `data/explorer/cubespline_fit_explorer_normals.html` (one file, opens from disk; Python measures, the page only shows).
+  The scans' clouds with normals (scan-mesh normals at the same points) are in `data/work/stanford/normals/`.
 
 ## Conventions
 
@@ -43,7 +57,12 @@ read the relevant section before changing a part of the code.
   if it lowers the RMS without adding surface pieces.
 - ES and GRPO on grids use learning rate 0.01 (larger values flip signs of noisy
   vertices and create extra pieces); classification starts from the vertex labels.
-- No normals (2026-11-23, Tiberiu's choice): point clouds are positions only (normals in
+- Two grid methods, kept separate (Tiberiu, 2026-12-15: "keep the code with normals separate
+  from the one without normals, I would like to have both"): `code/grid` (positions only,
+  the default) and `code/grid_normals` (`code/grid`'s `grid_optimize.py` and `targets.py` as of
+  commit 02487f7, fits marked `"normals": true`). Do not merge them, do not import
+  `grid_normals` from `code/grid`, and fix a bug in one only after checking the other.
+- No normals in `code/grid` (2026-11-23, Tiberiu's choice): point clouds are positions only (normals in
   files are ignored, none are estimated) and no stage uses normals, for functions
   either. Function targets keep the exact distance `|g| / |grad g|` (and `sign g`) as
   the reference the cloud fits are judged by (Tiberiu, 2026-11-23). Inside/outside of a cloud: `grid/inside_outside.py`, a 26-ray parity vote
@@ -80,8 +99,12 @@ read the relevant section before changing a part of the code.
   means per setup, README "Without normals"); worst are the spheres at scalar 8^3
   (1.25-1.47x) and the small sphere and ellipsoid at warp 16^3 (1.55-1.63x). The sign
   term's margin 1 bends small curved shapes; smaller margins made extra pieces.
-- Logistic / ES / GRPO on grids were not rerun since the change to no normals (their
-  labels now come from inside_outside.py); the README grid GRPO numbers are older.
+- Logistic / ES / GRPO on grids were rerun for the fit explorer (2026-12-15, both methods);
+  the README "Grids of cubes" GRPO numbers are older.
+- With normals, the scan fits (bunny, armadillo) make surface where there is none: extra
+  pieces in all 8 at 16³, positions only 2-3x better overall, though with normals
+  target -> fit is lower (README "Fit explorer"). Cause: a point's side is the side of
+  the nearest cloud point's tangent plane, wrong in concave places away from the points.
 - The keep rule counts pieces at depth 2, the final report at depth 3; small pieces
   can show only at depth 3.
 - GRPO steps far outside the PPO trust region: approximate KL 0.3-0.5 after one

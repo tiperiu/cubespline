@@ -22,7 +22,8 @@ from core.cube import Cube
 from core.geometry import count_pieces
 from grid import targets as T
 from grid.grid import DT, Grid, GridModel, basis
-from grid.grid_marching import extract_topology, marching_cubes, mesh_check
+from core.marching import CORNER_IJK, _mesh_cells
+from grid.grid_marching import extract_topology, lattice_values, marching_cubes, mesh_check
 
 RNG = np.random.default_rng(0)
 
@@ -175,6 +176,47 @@ def test_vertex_derivatives_match_finite_differences():
         assert np.array_equal(Fp, topo.F) and np.array_equal(Fm, topo.F)
         fd = float(((Vp - Vm) * w).sum()) / (2 * eps)
         assert abs(float(jvp) - fd) < 1e-6 * max(1.0, abs(fd)), (kind, float(jvp), fd)
+
+
+def _mesh_every_subcell(model, p, depth, level=0.0):
+    """(F, lattice edges a, b) from the sign test on every sub-cell of the grid."""
+    G = lattice_values(model, p, depth, level)
+    L = np.array(G.shape) - 1
+    ijk = np.stack(np.meshgrid(*[np.arange(n) for n in L], indexing="ij"), -1).reshape(-1, 3)
+    c = ijk[:, None, :] + CORNER_IJK[None]
+    gc = G[c[..., 0], c[..., 1], c[..., 2]]
+    n_in = (gc < 0).sum(1)
+    mixed = (n_in > 0) & (n_in < 8)
+    return _mesh_cells(ijk[mixed], gc[mixed], int(L.max()))[:3]
+
+
+def test_meshing_only_candidate_cells_gives_the_same_mesh():
+    # random fields (surface in most cells), displacements beyond a cell, zeros at the
+    # vertices, another level: the same triangles and lattice edges, in the same order
+    grid = Grid.cube(5)
+    X = torch.as_tensor(grid.vertex_positions(), dtype=DT)
+    gen = torch.Generator().manual_seed(8)
+    cases = []
+    for kind, sd in (("scalar", 0.0), ("warp", 0.3), ("warp", 1.6)):
+        model = GridModel(grid, kind)
+        D = sd * torch.randn(model.nv, 3, dtype=DT, generator=gen) if kind == "warp" else None
+        cases += [(model, model.join(torch.randn(model.nv, dtype=DT, generator=gen), D), 0.0),
+                  (model, model.join(X[:, 0] * X[:, 1], D), 0.0),
+                  (model, model.join(X.norm(dim=1), D), 0.5)]
+    for model, p, level in cases:
+        for depth in (1, 2):
+            F, a, b = _mesh_every_subcell(model, p, depth, level)
+            topo = extract_topology(model, p, depth, level)
+            R = 2 ** depth
+            assert np.array_equal(topo.F, F), (model.kind, depth, level)
+            assert torch.equal(topo.pa, torch.as_tensor(grid.lo_np + a * (grid.h / R), dtype=DT))
+            assert torch.equal(topo.pb, torch.as_tensor(grid.lo_np + b * (grid.h / R), dtype=DT))
+    # and it skips the cells away from the surface
+    model = GridModel(Grid.cube(16), "warp")
+    G = torch.as_tensor(_sphere()(model.grid.vertex_positions()), dtype=DT)
+    p = model.join(G, 0.3 * torch.randn(model.nv, 3, dtype=DT, generator=gen))
+    st = extract_topology(model, p, 2).stats
+    assert st["candidate_cells"] < 0.25 * st["cells"], st
 
 
 # ----------------------------------------------------------------------------- targets
@@ -408,6 +450,29 @@ def test_save_and_load_a_fit():
     assert torch.allclose(back["params"], p)
     assert back["target"] is not None and back["target"].name == target.name
     assert back["data"]["final_error"]["rms"] == err["rms"]
+
+
+def test_load_a_fit_whose_cloud_was_moved():
+    """The cloud is gone from where the fit file says (a cleared temporary folder) but
+    lies in a `clouds` folder beside the fit folder: load_fit finds it there."""
+    grid = Grid.cube(4)
+    X = np.random.default_rng(0).normal(size=(600, 3))
+    X = 0.6 * X / np.linalg.norm(X, axis=1, keepdims=True)
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "tmp"))
+        os.makedirs(os.path.join(d, "clouds"))
+        src = os.path.join(d, "tmp", "ball.xyz")
+        np.savetxt(src, X)
+        target = T.load_target(grid, points=src, n=1000)
+        model = GridModel(grid, "scalar")
+        cfg = GO.GridFitConfig(model="scalar", sampson_iters=10, iters=0)
+        p, info = GO.fit(model, target, cfg, verbose=False)
+        path = os.path.join(d, "fits", "fit.json")
+        GO.save_fit(path, model, p.numpy(), target, cfg, {}, info)
+        os.replace(src, os.path.join(d, "clouds", "ball.xyz"))
+        back = GO.load_fit(path)
+    assert back["target"] is not None and back["target"].name == "ball"
+    assert np.allclose(back["target"].cloud, target.cloud)
 
 
 if __name__ == "__main__":
