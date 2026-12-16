@@ -93,11 +93,15 @@ def game_tokens(arrays: dict) -> dict:
     """Tensors of one game for the model (float32)."""
     state = np.asarray(arrays["state"], np.int64)
     values = np.asarray(arrays["values"], float)
+    cell = np.asarray(arrays["cell"], np.int64)
+    n = int(arrays["dims"])
     return {"move": torch.as_tensor(move_features(state, values, arrays["direction"]), dtype=torch.float32),
             "cube": torch.as_tensor(values, dtype=torch.float32),
-            "cell": torch.as_tensor(np.asarray(arrays["cell"], np.int64)),
+            "cell": torch.as_tensor(cell),
             "state": torch.as_tensor(state),
-            "target": torch.as_tensor(to_level(values))}
+            "target": torch.as_tensor(to_level(values)),
+            "start": torch.tensor(int((cell[0, 0] * n + cell[0, 1]) * n + cell[0, 2])),   # the start cube's index
+            "size": torch.tensor(float(len(cell)))}                                    # cubes in the shape
 
 
 def collate(games: list[dict]) -> dict:
@@ -113,4 +117,6 @@ def collate(games: list[dict]) -> dict:
             pad[i, :len(g[key])] = g[key]
         out[key] = pad
     out["length"] = torch.tensor([len(g["cell"]) for g in games])
+    out["start"] = torch.stack([g["start"] for g in games])
+    out["size"] = torch.stack([g["size"] for g in games])
     return out

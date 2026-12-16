@@ -39,8 +39,9 @@ from grid.grid_marching import mesh_check                    # noqa: E402
 
 
 @torch.no_grad()
-def bits(model, val: dict, dev, batch: int = 64) -> dict:
-    """Teacher-forced bits per free value and per shape over all validation games."""
+def bits(model, val: dict, dev, batch: int = 64, cond: bool = True) -> dict:
+    """Teacher-forced bits per free value and per shape over all validation games (for a
+    model with conditions: with each game's condition, or with none)."""
     order = np.argsort(np.diff(val["offset"]), kind="stable")
     per_game = np.zeros(D.count(val))
     n_free = np.zeros(D.count(val), np.int64)
@@ -48,6 +49,7 @@ def bits(model, val: dict, dev, batch: int = 64) -> dict:
     for s in range(0, len(order), batch):
         idx = order[s:s + batch]
         b = {k: v.to(dev) for k, v in K.collate([K.game_tokens(D.game(val, int(i))) for i in idx]).items()}
+        b["cond_use"] = torch.full((len(idx),), cond, device=dev)
         logits = model(b)
         free = b["state"] != B.KNOWN
         ce = F.cross_entropy(logits[free], b["target"][free], reduction="none") / math.log(2)
@@ -114,13 +116,18 @@ def main(argv=None):
     print(f"bits: {b['bits_per_value']:.3f} per free value (levels' frequencies alone {b['marginal_bits_per_value'] or float('nan'):.3f}, "
           f"raw 8), {b['bits_per_shape']:.0f} per shape ({b['free_per_shape']:.0f} free values); level acc {b['level_acc']:.3f}, "
           f"sign acc {b['sign_acc']:.4f}  ({time.time() - t0:.0f} s)", flush=True)
+    if model.cfg.cond == "size":
+        res["bits_without_condition"] = bits(model, val, dev, cond=False)
+        print(f"bits without the condition: {res['bits_without_condition']['bits_per_value']:.3f} per free value, "
+              f"{res['bits_without_condition']['bits_per_shape']:.0f} per shape", flush=True)
 
     picks = rng.choice(D.count(val), size=min(args.games, D.count(val)), replace=False)
     comp, panels = [], {}
     for j, i in enumerate(picks):
         target = D.game(val, int(i))
         given = int(args.given * len(target["cell"]))
-        game = play(model, dims, target["cell"][0], prefix=target, given=given, max_moves=args.max_moves)
+        cond = {"size": [len(target["cell"])]} if model.cfg.cond == "size" else None
+        game = play(model, dims, target["cell"][0], prefix=target, given=given, max_moves=args.max_moves, cond=cond)
         c = compare(game, target)
         c["given"] = given
         comp.append(c)

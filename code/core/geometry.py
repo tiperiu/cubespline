@@ -51,6 +51,24 @@ def closest_point_triangle(p, a, b, c):
     return out
 
 
+CDIST_BUDGET = 50_000_000      # entries of one block of a distance matrix (memory, not results)
+
+
+def block_rows(chunk: int, cols: int) -> int:
+    """Rows per block of a (rows x cols) distance matrix: at most chunk, and at most
+    CDIST_BUDGET entries, so large meshes (64^3, 128^3 grids) do not exhaust memory."""
+    return max(1, min(int(chunk), CDIST_BUDGET // max(int(cols), 1)))
+
+
+def nearest_k(Q: torch.Tensor, C: torch.Tensor, k: int, chunk: int = 4096) -> torch.Tensor:
+    """Indices (m, k) of the k nearest C for every Q (float32 search, no gradient), in blocks."""
+    with torch.no_grad():
+        Cf = C.detach().float()
+        rows = block_rows(chunk, len(Cf))
+        return torch.cat([torch.cdist(Q[i:i + rows].detach().float(), Cf).topk(k, largest=False).indices
+                          for i in range(0, len(Q), rows)])
+
+
 def point_mesh_dist2(Q: torch.Tensor, V: torch.Tensor, F: np.ndarray, k=16, chunk=4096) -> torch.Tensor:
     """Squared distance from points Q to a triangle mesh: exact distance to each of the
     k triangles with the nearest centroids (enough for a fine, regular mesh)."""
@@ -58,6 +76,7 @@ def point_mesh_dist2(Q: torch.Tensor, V: torch.Tensor, F: np.ndarray, k=16, chun
     T = V[torch.as_tensor(np.asarray(F, np.int64))]                     # (nf, 3, 3)
     cen = T.mean(1)
     k = min(k, len(T))
+    chunk = block_rows(chunk, len(cen))
     out = []
     for i in range(0, len(Q), chunk):
         q = Q[i:i + chunk]

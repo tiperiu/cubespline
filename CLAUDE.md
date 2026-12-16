@@ -14,7 +14,12 @@ read the relevant section before changing a part of the code.
   `build_page.py` + `page.html`), `code/geomscrabble3d` (GeomScrabble3D, a grid surface built
   one cube at a time by a small transformer: `board.py` the game, `tokens.py` levels and tokens,
   `model.py` the transformer, `play.py` the model playing, `shapes.py` random shapes (rotated,
-  shifted), `data.py` datasets, `train.py`, `evaluate.py`; README "GeomScrabble3D"),
+  shifted), `data.py` datasets, `train.py`, `evaluate.py`, `generation.py` the generation report, `clouds.py` +
+  `cloud_eval.py` from point clouds;
+  README "GeomScrabble3D"),
+  `cubefit/` (the application, own README: OBJ soups / clouds -> field `.field.npz` + mesh, `fit.py` command line,
+  `viewer.py` Polyscope viewer of the whole grid, test inputs in `cubefit/data`, results in `cubefit/results`
+  (git-ignored); it imports `code/grid` and `code/grid_normals`, never copies them),
   `code/visualization` (Polyscope viewers, `grid_overview.py` renders images without a
   window), `code/compress` (grid fits as short videos through ffmpeg, README "Grids as
   video"), `code/tests`. Not `code/compression`: Python 3.14 has a standard-library
@@ -24,7 +29,8 @@ read the relevant section before changing a part of the code.
 - Run scripts from the project folder, e.g. `python code/grid/grid_optimize.py ...`.
   Each script puts `code/` on `sys.path` itself; modules import as packages
   (`from core.cube import Cube`, `from grid.grid import Grid`).
-- Tests: `python -m pytest code/tests -q` (103 tests, about 1 min);
+- Tests: `python -m pytest code/tests -q` (115 tests, about 1 min); `python -m pytest cubefit/tests -q` (cubefit,
+  about 3 min);
   `python code/tests/test_grid.py` for the grid only (about 30 s).
 - Python: use `.venv/bin/python` (or activate `.venv`); the `python` on PATH is miniconda
   without torch.
@@ -40,8 +46,10 @@ read the relevant section before changing a part of the code.
   `data/explorer/cubespline_fit_explorer_normals.html` (one file, opens from disk; Python measures, the page only shows).
   The scans' clouds with normals (scan-mesh normals at the same points) are in `data/work/stanford/normals/`.
   GeomScrabble3D datasets are in `data/geomscrabble3d/datasets/` (train8.npz: 100 000 shapes, seed 0; val8.npz:
-  2 000, seed 1), training runs in `data/geomscrabble3d/runs/<name>/` (model.pt, log, result, eval, pictures); the
-  model trains on the Mac GPU (MPS) in float32.
+  2 000, seed 1; clouds8_train/val.npz: the same shapes with 512 exact surface points, games from the densest cell), training runs in `data/geomscrabble3d/runs/<name>/` (model.pt, log, result, eval, pictures; `shapes8`
+  unconditioned, `size8` with the size condition, `cloud8` from point clouds), generation reports in
+  `data/geomscrabble3d/generation/<name>/`, cloud evaluations in `data/geomscrabble3d/clouds/<name>/`;
+  the model trains on the Mac GPU (MPS) in float32.
 
 ## Conventions
 
@@ -93,6 +101,14 @@ read the relevant section before changing a part of the code.
   its values only; position enters only as relative 3D encoding in attention. A move
   predicts only the free corners (known ones are copied from placed cubes); moves follow
   open faces oldest first, so the order is fixed by the values (`Game.replay`).
+  Conditions (text, images, point clouds later; the size now) are tokens before the first move, placed at
+  the start cube in the rotary encoding (at (0,0,0) a move could read its absolute cell); the model then picks
+  the start cube itself (start head).
+- cubefit (Tiberiu, 2026-12-16): inputs are triangle SOUPS (never rely on connectivity or the file's
+  orientation) or point clouds; several files are one shape; normals, where a method uses them, are estimated
+  (triangle plane / PCA) and oriented by the inside test; the fit is a best fit (the signed-distance estimate is
+  only stage 1's first guess); the closed field is always saved, `--trim` only opens the mesh over gaps;
+  `--hierarchical` (default from 64^3) refines the field exactly between levels.
 - GRPO: the importance ratio is capped at 3 (`GRPOPolicy.DUAL_CLIP`, dual-clip PPO).
   The log-ratio is a sum over all the numbers; uncapped, `exp` overflowed on warp 16^3
   grids (NaN) and single samples dominated the gradient (README, "The ratio cap").
@@ -116,9 +132,14 @@ read the relevant section before changing a part of the code.
   pieces in all 8 at 16³, positions only 2-3x better overall, though with normals
   target -> fit is lower (README "Fit explorer"). Cause: a point's side is the side of
   the nearest cloud point's tangent plane, wrong in concave places away from the points.
-- GeomScrabble3D (8³, `data/geomscrabble3d/runs/shapes8`): 3.00 bits per free value, completion of half-given
-  shapes closes 100 % (median 0.055 cells off), but free samples are smaller and simpler than the training
-  shapes (median 36 cubes against 66, no holes): nothing conditions the size yet; the loss was still falling.
+- GeomScrabble3D (8³): `shapes8` 3.00 bits per free value, half-given shapes completed and closed (median
+  0.055 cells off). Samples close too early: with the size condition (`size8`, 2.81 bits) they reach 0.84 of
+  the cubes asked for (0.78 for large shapes); holes 2 % against 11 %, one piece 93 % against 99 %, 1-NNA 66 %
+  against 50 % for real shapes (README "Conditions and the generation report").
+- GeomScrabble3D from point clouds (`cloud8`): 0.19 cells from the exact surface, about the 0.14 of the grids it is
+  trained on (the field sampled at the vertices); the grid fit of the same cloud is 0.05-0.08 with >= 256 clean
+  points. The model wins only on sparse clouds (64 points: nearer on 60 %, valid 98 % against 76 %). Training
+  targets fitted to the surface would lower its floor (README "From point clouds").
 - The keep rule counts pieces at depth 2, the final report at depth 3; small pieces
   can show only at depth 3.
 - GRPO steps far outside the PPO trust region: approximate KL 0.3-0.5 after one

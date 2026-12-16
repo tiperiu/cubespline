@@ -158,13 +158,17 @@ def candidate_cells(model: GridModel, p: torch.Tensor, level: float = 0.0) -> np
 
 
 def extract_topology(model: GridModel, p: torch.Tensor, depth: int = 2, level: float = 0.0,
-                     bisect_iters: int = 60) -> GridTopology:
+                     bisect_iters: int = 60, cells: np.ndarray | None = None) -> GridTopology:
+    """cells: mesh only these cells (a part of candidate_cells, for meshing a large grid in
+    blocks). The lattice and the snapping scale are those of the whole grid, so the blocks'
+    meshes agree on their shared faces, vertex for vertex."""
     p = torch.as_tensor(p, dtype=DT)
     g = model.grid
     R = 2 ** depth
     L = np.array(g.dims) * R
     S = L + 1                                                           # lattice points per axis
-    cells = candidate_cells(model, p, level)
+    if cells is None:
+        cells = candidate_cells(model, p, level)
     stats = {"lattice": tuple(int(v) for v in L), "depth": depth, "cells": int(np.prod(g.dims)),
              "candidate_cells": len(cells), "active_subcells": 0}
     empty = GridTopology(np.zeros((0, 3), np.int64), torch.zeros(0, 3, dtype=DT), torch.zeros(0, 3, dtype=DT),
@@ -184,19 +188,20 @@ def extract_topology(model: GridModel, p: torch.Tensor, depth: int = 2, level: f
     off = np.stack(np.meshgrid(*[np.arange(R)] * 3, indexing="ij"), -1).reshape(-1, 3)
     sub = (cells[:, None, :] * R + off[None]).reshape(-1, 3)            # sub-cells of the candidate cells
     corner = lin(sub[:, None, :] + CORNER_IJK[None])                    # (n, 8) their lattice corners
-    mark = np.zeros(int(np.prod(S)), bool)
-    mark[corner.ravel()] = True
-    u = np.flatnonzero(mark)                                            # each lattice point once
-    del mark
+    # each lattice point once (sorted); slot: position in u. Sparse, so the memory grows with
+    # the surface, not with the lattice (513^3 points at 128^3 cells and depth 2).
+    u, slot_of_corner = np.unique(corner.ravel(), return_inverse=True)
+    slot_of_corner = slot_of_corner.reshape(corner.shape)
+
+    def slot(index):                                                    # positions in u of lattice points in u
+        return np.searchsorted(u, index)
     vals = evaluate(np.stack(np.unravel_index(u, tuple(S)), -1))
     # snap tolerance: relative to the largest |f| on the lattice; the grid vertices stand in
     # for the lattice points not evaluated (scalar: exactly, f is largest at a vertex)
     vijk = R * np.stack(np.meshgrid(*[np.arange(d + 1) for d in g.dims], indexing="ij"), -1).reshape(-1, 3)
     scale = max(float(np.abs(vals).max()), float(np.abs(evaluate(vijk)).max()), 1e-300)
     vals[np.abs(vals) < SNAP_REL * scale] = 0.0
-    slot = np.empty(int(np.prod(S)), np.int32)                         # only the entries at u are set (and read)
-    slot[u] = np.arange(len(u))
-    gc = vals[slot[corner]]                                             # (n, 8)
+    gc = vals[slot_of_corner]                                           # (n, 8)
     n_in = (gc < 0).sum(1)
     mixed = np.nonzero((n_in > 0) & (n_in < 8))[0]
     mixed = mixed[np.argsort(corner[mixed, 0], kind="stable")]          # the order of a scan of the whole lattice
@@ -209,8 +214,8 @@ def extract_topology(model: GridModel, p: torch.Tensor, depth: int = 2, level: f
     F, a_ijk, b_ijk, n_cases, n_amb = meshed
     pa = torch.as_tensor(g.lo_np + a_ijk * (g.h / R), dtype=DT)
     pb = torch.as_tensor(g.lo_np + b_ijk * (g.h / R), dtype=DT)
-    ga = vals[slot[lin(a_ijk)]]
-    gb = vals[slot[lin(b_ijk)]]
+    ga = vals[slot(lin(a_ijk))]
+    gb = vals[slot(lin(b_ijk))]
     if model.kind == "scalar":
         t_star = torch.as_tensor(np.clip(ga / (ga - gb), 0, 1), dtype=DT)
     else:                                                               # bisection on the true field

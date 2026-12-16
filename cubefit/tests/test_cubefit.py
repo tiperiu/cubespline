@@ -1,0 +1,216 @@
+"""
+Tests of the cubefit application (about 2 minutes):
+
+    .venv/bin/python -m pytest cubefit/tests -q
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+import torch  # noqa: E402
+
+from cubefit import DATA  # noqa: E402
+from cubefit import field as FD  # noqa: E402
+from cubefit import inside as IN  # noqa: E402
+from cubefit import pipeline as PL  # noqa: E402
+from cubefit import shapes as S  # noqa: E402
+from grid.grid import DT, Grid, GridModel  # noqa: E402
+from grid.grid_marching import mesh_check  # noqa: E402
+
+QUIET = dict(echo=False)
+
+
+def quick(**kw) -> PL.FitOptions:
+    """Few steps: the tests check the plumbing, not the last digit of quality."""
+    base = dict(res=8, iters=40, level_iters=20, sampson_iters=40, closed_iters=100, eval_points=4000)
+    base.update(kw)
+    return PL.FitOptions(**base)
+
+
+def test_read_obj_polygons_negative_indices_and_slashes(tmp_path):
+    p = tmp_path / "q.obj"
+    p.write_text("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvn 0 0 1\n"
+                 "f 1/1/1 2/2/1 3/3/1 4/4/1\nf -4//1 -2//1 -1//1\n")
+    V, F = S.read_obj(p)
+    assert V.shape == (4, 3)
+    assert F.tolist() == [[0, 1, 2], [0, 2, 3], [0, 2, 3]]
+    pts = tmp_path / "c.obj"
+    pts.write_text("".join(f"v {x} {x * x} 0\n" for x in range(20)))
+    sh = S.load_shape([pts])
+    assert sh.kind == "points" and len(sh.V) == 20
+
+
+def test_several_files_are_one_shape():
+    sh = S.load_shape(sorted((DATA / "two_parts").glob("*.obj")))
+    assert sh.kind == "soup" and len(sh.sources) == 2
+    assert set(np.unique(sh.part)) == {0, 1}
+
+
+def _sphere_inside(method, res=16, **kw):
+    sh = S.load_shape([DATA / "sphere_soup.obj"])
+    opts = PL.FitOptions(res=res).resolved()
+    grid = PL.make_grid(sh.lo, sh.hi, opts)
+    samples = S.surface_points(sh, 30000, 4000)
+    io = IN.build_inside(sh, samples.cloud, grid, method, log=lambda m: None, **kw)
+    return sh, grid, samples, io
+
+
+def test_normals_of_a_flipped_soup_point_out():
+    sh, grid, samples, io = _sphere_inside("rays")
+    S.estimate_normals(sh, samples, io, step=min(io.v, grid.h / 2))
+    out = (samples.cloud_normals * samples.cloud).sum(1) > 0          # the sphere is centred at 0
+    assert out.mean() > 0.995
+
+
+@pytest.mark.parametrize("method", ["rays", "flood", "winding"])
+def test_inside_of_the_sphere(method):
+    _, _, _, io = _sphere_inside(method)
+    rng = np.random.default_rng(0)
+    u = rng.standard_normal((2000, 3))
+    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    for r, want in ((0.5, -1), (0.95, -1), (1.05, 1), (1.4, 1)):
+        lab = io.label(torch.as_tensor(r * u)).numpy()
+        assert (lab == want).mean() > 0.99, (method, r)
+
+
+def test_winding_closes_a_large_gap_flood_does_not():
+    sh = S.load_shape([DATA / "open_sphere_soup.obj"])
+    grid = PL.make_grid(sh.lo, sh.hi, PL.FitOptions(res=16).resolved())
+    cloud = S.surface_points(sh, 30000, 4000).cloud
+    centre = torch.zeros(1, 3, dtype=DT)
+    flood = IN.build_inside(sh, cloud, grid, "flood", log=lambda m: None)
+    wind = IN.build_inside(sh, cloud, grid, "winding", log=lambda m: None)
+    assert flood.label(centre).item() == 1                              # the outside leaked in
+    assert wind.label(centre).item() == -1
+
+
+@pytest.mark.parametrize("kind", ["scalar", "warp"])
+def test_refine_gives_the_same_field(kind):
+    g = Grid((-1, -1, -1), 0.5, (4, 4, 4))
+    m = GridModel(g, kind)
+    gen = torch.Generator().manual_seed(0)
+    G = torch.randn(g.num_vertices, generator=gen, dtype=DT)
+    D = 0.3 * torch.randn(g.num_vertices, 3, generator=gen, dtype=DT) if kind == "warp" else None
+    p = m.join(G, D)
+    m2, p2 = FD.refine(m, p)
+    assert m2.grid.dims == (8, 8, 8) and m2.grid.h == 0.25
+    X = g.uniform(5000, gen)
+    assert torch.allclose(m.field(p, X), m2.field(p2, X), atol=1e-12)
+
+
+def test_mesh_in_blocks_equals_the_whole_mesh():
+    g = Grid((-1, -1, -1), 2 / 12, (12, 12, 12))
+    m = GridModel(g, "scalar")
+    X = torch.as_tensor(g.vertex_positions(), dtype=DT)
+    G = X.norm(dim=1) - 0.7 + 0.05 * torch.sin(7 * X[:, 0])
+    V1, F1, _ = FD.extract_mesh(m, G, depth=2)
+    V2, F2, _ = FD.extract_mesh(m, G, depth=2, max_subcells=600)      # about 10 cells per block
+    assert len(V1) == len(V2) and len(F1) == len(F2)
+    assert np.allclose(np.sort(V1, axis=0), np.sort(V2, axis=0))
+    assert mesh_check(torch.as_tensor(V2), F2, g)["ok"]
+
+
+def test_fit_a_soup_save_load_remesh(tmp_path):
+    res = PL.fit([DATA / "sphere_soup.obj"], quick(), tmp_path, pr=PL.Progress(**QUIET))
+    e = res.report["error"]
+    assert e["surface_pieces"] == 1 and e["watertight"]
+    assert e["rms_in_cells"] < 0.05
+    assert "rms_floor" not in e                                         # soup distances are to the triangles
+    fld = FD.load_field(res.files["field"])
+    assert torch.allclose(fld.p, res.field.p)
+    assert fld.meta["options"]["res"] == 8
+    V, F = S.read_obj(res.files["mesh"])
+    assert len(F) == len(res.mesh[1])
+    V3, F3, _ = PL.mesh_field(fld, depth=3)
+    assert len(F3) > 3 * len(F) and mesh_check(torch.as_tensor(V3), F3, fld.grid)["ok"]
+
+
+def test_hierarchical_levels_and_warp(tmp_path):
+    o = quick(res=16, model="warp", hierarchical=True, start_res=8)
+    res = PL.fit([DATA / "torus_soup.obj"], o, None, pr=PL.Progress(**QUIET))
+    assert res.report["levels"] == [8, 16]
+    assert res.field.grid.dims[0] == 16 and res.field.model.kind == "warp"
+    e = res.report["error"]
+    assert e["surface_pieces"] == 1 and e["rms_in_cells"] < 0.1
+
+
+def test_two_files_two_pieces():
+    res = PL.fit(sorted((DATA / "two_parts").glob("*.obj")), quick(res=16), None, pr=PL.Progress(**QUIET))
+    assert res.report["error"]["surface_pieces"] == 2
+
+
+def test_trim_opens_the_surface_over_a_gap():
+    o = quick(res=16, inside="winding", trim=1.0)
+    res = PL.fit([DATA / "open_sphere_soup.obj"], o, None, pr=PL.Progress(**QUIET))
+    V, F, _ = res.mesh
+    assert res.report["mesh"]["trimmed"] > 0
+    assert not mesh_check(torch.as_tensor(V), F, res.field.grid)["ok"]   # open where the input is open
+
+
+def test_point_cloud_with_estimated_normals():
+    res = PL.fit([DATA / "torus_cloud.obj"], quick(res=16, normals=True), None, pr=PL.Progress(**QUIET))
+    assert res.shape.kind == "points"
+    assert res.samples.oriented_fraction > 0.9
+    assert res.report["error"]["surface_pieces"] == 1
+
+
+def test_classification_method_runs():
+    res = PL.fit([DATA / "sphere_soup.obj"], quick(method="logistic", class_iters=400, chamfer_after=100, iters=100), None,
+                 pr=PL.Progress(**QUIET))
+    assert res.report["error"]["surface_pieces"] == 1
+
+
+def test_es_refuses_fine_grids_without_levels():
+    with pytest.raises(ValueError):
+        PL.FitOptions(res=64, method="es", hierarchical=False).resolved()
+    assert PL.FitOptions(res=64, method="es").resolved().levels() == [16, 32, 64]
+
+
+def test_command_line_has_every_option():
+    from cubefit import fit as CLI
+    import argparse
+    ap = argparse.ArgumentParser()
+    CLI.add_options(ap)
+    args = ap.parse_args(["--res", "16", "--model", "warp", "--no-hierarchical", "--anchor-weights", "0.1",
+                          "--as", "points", "--trim", "1.5"])
+    o = CLI.options_from(args)
+    assert (o.res, o.model, o.hierarchical, o.anchor_weights, o.as_kind, o.trim) == (16, "warp", False, [0.1],
+                                                                                     "points", 1.5)
+
+
+def test_overlapping_files_union_without_internal_walls():
+    """The dumbbell: two spheres and a bar that overlap. With several files the inside test
+    is the winding number of each file's triangles turned out by its own ray test, so the
+    walls inside the overlap are dropped and the fit has no surface inside the spheres."""
+    res = PL.fit(sorted((DATA / "dumbbell").glob("*.obj")), quick(res=16), None, pr=PL.Progress(**QUIET))
+    assert res.field.meta["options"]["inside"] == "winding"
+    assert 0.12 < 1 - len(res.samples.cloud) / res.report["points"]["cloud_before_drop"] < 0.25
+    V, F, _ = res.mesh
+    c = V[F].mean(1)
+    d = np.minimum(np.linalg.norm(c - [-1, 0, 0], axis=1), np.linalg.norm(c - [1, 0, 0], axis=1))
+    assert (d < 0.45).sum() == 0
+    assert res.report["error"]["surface_pieces"] == 1
+
+
+def test_a_bubble_away_from_the_input_is_removed():
+    sh = S.load_shape([DATA / "sphere_soup.obj"])
+    o = PL.FitOptions(res=16).resolved()
+    grid = PL.make_grid(sh.lo, sh.hi, o)
+    samples = S.surface_points(sh, 30000, 8000)
+    io = IN.build_inside(sh, samples.cloud, grid, "rays", log=lambda m: None)
+    target = PL.make_target(o, samples, io, grid, "sphere", sh)
+    m = GridModel(grid, "scalar")
+    X = torch.as_tensor(grid.vertex_positions(), dtype=DT)
+    G = (X.norm(dim=1) - 1) / grid.h
+    corner = (X - torch.tensor([1.25, 1.25, 1.25], dtype=DT)).norm(dim=1).argmin()   # a vertex 1+ cells outside
+    G[corner] = -0.5                                                                  # a small bubble there
+    from grid import grid_optimize as GO
+    assert GO.quick_check(m, G, target, 2)[1] == 2
+    G2 = PL.remove_bubbles(m, G, target, 2, 1.0, PL.Progress(**QUIET))
+    assert GO.quick_check(m, G2, target, 2)[1] == 1

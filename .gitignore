@@ -6,3 +6,8 @@ __pycache__/
 imgui.ini
 *.obj
 .DS_Store
+
+# cubefit: the test inputs are OBJ files; fits go to cubefit/results
+!cubefit/data/**/*.obj
+!cubefit/data/*.obj
+cubefit/results/

@@ -365,7 +365,9 @@ def surface_samples(V: torch.Tensor, F: np.ndarray, n: int, gen: torch.Generator
 
 
 def nearest(X: torch.Tensor, Y: torch.Tensor, chunk: int = 4096) -> torch.Tensor:
-    """Index of the nearest Y for every X (no gradient; float32 search)."""
+    """Index of the nearest Y for every X (no gradient; float32 search). Blocks of at
+    most 50M distances, whatever the sizes."""
+    chunk = max(1, min(chunk, 50_000_000 // max(len(Y), 1)))
     with torch.no_grad():
         Yf = Y.detach().float()
         return torch.cat([torch.cdist(X[i:i + chunk].detach().float(), Yf).argmin(1)

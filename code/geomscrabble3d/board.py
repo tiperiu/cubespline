@@ -243,10 +243,11 @@ def cube_values(G: np.ndarray, cell) -> np.ndarray:
     return G[V[:, 0], V[:, 1], V[:, 2]]
 
 
-def walk(G: np.ndarray, border: bool = True, rng: np.random.Generator | None = None) -> Game:
+def walk(G: np.ndarray, border: bool = True, rng: np.random.Generator | None = None, first=None) -> Game:
     """Play the game with the values of a cubic scalar grid G [a, b, c] ((n+1)^3). Each
     piece starts at its first cell with surface (x-major order), or a random one with
-    `rng`. With `border`, the surface must not reach the border vertices."""
+    `rng`; with `first` (a cell with surface), the first piece starts there. With
+    `border`, the surface must not reach the border vertices."""
     G = snap(G)
     n = G.shape[0] - 1
     if G.shape != (n + 1,) * 3:
@@ -258,8 +259,14 @@ def walk(G: np.ndarray, border: bool = True, rng: np.random.Generator | None = N
             raise ValueError("the surface reaches the border of the box: walk with border=False")
     todo = np.argwhere(band(G))
     game = Game(n, border)
+    if first is not None:
+        first = tuple(int(x) for x in first)
+        if not band(G)[first]:
+            raise ValueError(f"the start cell {first} has no surface")
     while True:
         move = game.next()
+        if move is None and first is not None:
+            move, first = game.start(first), None
         if move is None:
             left = todo[game.owner[tuple(todo.T)] < 0] if len(todo) else todo
             if not len(left):

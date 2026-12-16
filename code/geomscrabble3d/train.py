@@ -36,9 +36,10 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from geomscrabble3d import board as B                                   # noqa: E402
+from geomscrabble3d import clouds as C                                  # noqa: E402
 from geomscrabble3d import data as D                                    # noqa: E402
 from geomscrabble3d import tokens as K                                  # noqa: E402
-from geomscrabble3d.model import Config, GeomScrabble, loss_and_stats, save   # noqa: E402
+from geomscrabble3d.model import Config, GeomScrabble, init_from, loss_and_stats, save   # noqa: E402
 from geomscrabble3d.play import compare, play, save_png                 # noqa: E402
 
 
@@ -87,20 +88,39 @@ class FitGames:
 
 
 class DataGames:
-    """The games of a dataset; validation on the first `val_games` of another."""
+    """The games of a dataset; validation on the first `val_games` of another. With
+    `cloud`, each game also gets a view of its shape's point cloud (clouds.random_view: a
+    new one per training batch, fixed ones for validation)."""
 
-    def __init__(self, train: dict, val: dict, batch: int, val_games: int, seed: int):
+    def __init__(self, train: dict, val: dict, batch: int, val_games: int, seed: int, cloud: bool = False):
+        self.train, self.cloud, self.n = train, cloud, int(train["dims"])
         self.batches = D.Batches(train, batch, np.random.default_rng(seed))
+        self.rng = np.random.default_rng([seed, 1])
         n = min(val_games, D.count(val))
         order = np.argsort(np.diff(val["offset"][:n + 1]), kind="stable")
         self.val = [K.game_tokens(D.game(val, int(i))) for i in order]
+        if cloud:
+            vr = np.random.default_rng([seed, 2])
+            self.val_clouds = [C.random_view(val["points"][i].astype(float), vr) for i in order]
 
     def sample(self, batch: int) -> dict:
-        return self.batches.sample()
+        idx = self.batches.indices()
+        b = K.collate([K.game_tokens(D.game(self.train, int(i))) for i in idx])
+        if self.cloud:
+            b.update(C.cloud_batch([C.random_view(self.train["points"][i].astype(float), self.rng) for i in idx], self.n))
+        return b
+
+    def drop_condition(self, b: dict, p: float) -> dict:
+        """Each game keeps its condition with probability 1 - p (otherwise the no-condition token)."""
+        b["cond_use"] = torch.as_tensor(self.batches.rng.random(len(b["length"])) >= p)
+        return b
 
     def eval_batches(self, batch=64):
         for i in range(0, len(self.val), batch):
-            yield K.collate(self.val[i:i + batch])
+            b = K.collate(self.val[i:i + batch])
+            if self.cloud:
+                b.update(C.cloud_batch(self.val_clouds[i:i + batch], self.n))
+            yield b
 
 
 @torch.no_grad()
@@ -108,15 +128,22 @@ def evaluate_loss(model, games, dev) -> dict:
     """Loss and accuracies over all evaluation games, weighted by their free values."""
     model.eval()
     tot = {"loss": 0.0, "level_acc": 0.0, "sign_acc": 0.0, "level_err": 0.0}
-    n = 0
+    start = {"start_loss": 0.0, "start_acc": 0.0}
+    n = g = 0
     for b in games.eval_batches():
         _, st = loss_and_stats(model, to_device(b, dev))
         for k in tot:
             tot[k] += st[k] * st["free"]
         n += st["free"]
+        if "start_loss" in st:
+            for k in start:
+                start[k] += st[k] * len(b["length"])
+            g += len(b["length"])
     model.train()
     out = {k: v / n for k, v in tot.items()}
     out["bits"] = out["loss"] / math.log(2)
+    if g:
+        out.update({k: v / g for k, v in start.items()})
     return out
 
 
@@ -137,6 +164,12 @@ def main(argv=None):
     ap.add_argument("--layers", type=int, default=8)
     ap.add_argument("--heads", type=int, default=8)
     ap.add_argument("--dropout", type=float, default=0.0)
+    ap.add_argument("--cond", default="", choices=["", "none", "size", "cloud"],
+                    help="condition tokens (with --data): none or size (with a start head), or a point cloud "
+                         "(a dataset of clouds.py)")
+    ap.add_argument("--cond-drop", type=float, default=0.15, help="share of games trained without their condition")
+    ap.add_argument("--start-weight", type=float, default=1.0, help="weight of the start cube's loss")
+    ap.add_argument("--init", help="start from this model.pt (weights whose names and shapes agree)")
     ap.add_argument("--symmetries", action="store_true")
     ap.add_argument("--random-starts", action="store_true")
     ap.add_argument("--eval-every", type=int, default=None, help="default 100 with --fit, 500 with --data")
@@ -147,6 +180,8 @@ def main(argv=None):
     many = args.data is not None
     if many and not args.val:
         ap.error("--data needs --val")
+    if args.cond and not many:
+        ap.error("--cond needs --data")
     batch = args.batch or (32 if many else 1)
     eval_every = args.eval_every or (500 if many else 100)
 
@@ -156,7 +191,9 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     if many:
         train, val = D.load(args.data), D.load(args.val)
-        games = DataGames(train, val, batch, args.val_games, args.seed)
+        if args.cond == "cloud" and "points" not in train:
+            ap.error("--cond cloud needs a dataset of clouds.py")
+        games = DataGames(train, val, batch, args.val_games, args.seed, cloud=args.cond == "cloud")
         L = np.diff(train["offset"])
         what = (f"{D.count(train)} training shapes ({L.sum()} moves, {int((train['state'] != B.KNOWN).sum())} free values), "
                 f"{len(games.val)} validation games")
@@ -169,8 +206,13 @@ def main(argv=None):
         what = f"{len(grids)} grid(s): " + ", ".join(
             f"{n} ({len(a['cell'])} cubes, {int((a['state'] != B.KNOWN).sum())} free values, border {'yes' if b else 'no'})"
             for (n, _, b), a in zip(grids, games.targets))
-    cfg = Config(d=args.d, layers=args.layers, heads=args.heads, dropout=args.dropout)
-    model = GeomScrabble(cfg).to(dev)
+    cfg = Config(d=args.d, layers=args.layers, heads=args.heads, dropout=args.dropout, cond=args.cond,
+                 dims=int(train["dims"]) if many else 8)
+    model = GeomScrabble(cfg)
+    if args.init:
+        left = init_from(model, args.init)
+        print(f"started from {args.init}; new: {', '.join(left) or 'nothing'}")
+    model = model.to(dev)
     n_par = sum(p.numel() for p in model.parameters())
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.95), weight_decay=0.01)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / args.warmup) * (
@@ -184,7 +226,10 @@ def main(argv=None):
     extra = {"args": vars(args), "fits": args.fit, "data": args.data, "val": args.val}
     model.train()
     for step in range(1, args.steps + 1):
-        loss, st = loss_and_stats(model, to_device(games.sample(batch), dev))
+        b = games.sample(batch)
+        if args.cond in ("none", "size"):
+            b = games.drop_condition(b, args.cond_drop)
+        loss, st = loss_and_stats(model, to_device(b, dev), args.start_weight)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -197,6 +242,8 @@ def main(argv=None):
             line = (f"step {step:6d}  train loss {st['loss']:.4f}  eval loss {ev['loss']:.4f} ({ev['bits']:.3f} bits/value)  "
                     f"level acc {ev['level_acc']:.4f}  sign acc {ev['sign_acc']:.4f}  level err {ev['level_err']:.3f}  "
                     f"lr {sched.get_last_lr()[0]:.2e}  {time.time() - t0:.0f} s")
+            if "start_loss" in ev:
+                line += f"  start loss {ev['start_loss']:.3f} (acc {ev['start_acc']:.3f})"
             print(line, flush=True)
             log.write(line + "\n")
             log.flush()
@@ -219,6 +266,9 @@ def main(argv=None):
     if many:
         (out / "result.json").write_text(json.dumps(result, indent=1))
         log.close()
+        if args.cond == "cloud":
+            print(f"wrote {out}; measure it with cloud_eval.py")
+            return
         from geomscrabble3d.evaluate import main as evaluate_main
         evaluate_main([str(out), "--val", args.val, "--device", dev])
         return

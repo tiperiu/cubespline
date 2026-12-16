@@ -7,13 +7,16 @@ with Polyscope, and optimizes the values so the surface matches a target: one cu
 (`code/core`, `code/optimization`), or a whole grid of cubes that share their corner
 values (`code/grid`, see [Grids of cubes](#grids-of-cubes-codegrid)). The grid fit uses
 positions only; the earlier method with normals is kept apart in `code/grid_normals`
-(see [With normals](#with-normals-kept-apart-codegrid_normals)).
+(see [With normals](#with-normals-kept-apart-codegrid_normals)). `cubefit/` is an
+application on top of both: OBJ triangle soups or point clouds in, a fitted field and its
+mesh out, with a viewer of the whole grid ([cubefit](#cubefit-obj-files-to-a-grid-cubefit)).
 
 ## Project layout
 
 ```
 cubespline/
   README.md  CLAUDE.md  requirements.txt
+  cubefit/          the application: OBJ soups / point clouds -> fitted field + mesh, viewer (own README)
   code/
     core/           the single cube: representation, meshing, placement; mesh geometry
     optimization/   the single-cube optimizers
@@ -61,9 +64,11 @@ cubespline/
 | `code/geomscrabble3d/board.py` | the GeomScrabble3D board: which cube comes next, which corners are known, when the surface is closed; a grid as a sequence of moves and back |
 | `code/geomscrabble3d/tokens.py`, `model.py`, `play.py`, `train.py` | GeomScrabble3D: values as 256 levels and tokens, the transformer (3D rotary attention), the model playing the game, training |
 | `code/geomscrabble3d/shapes.py`, `data.py`, `evaluate.py` | GeomScrabble3D: random shapes (rotated, shifted), datasets of their games, measuring a model (bits, completion, samples) |
+| `code/geomscrabble3d/generation.py` | GeomScrabble3D: the generation report (valid, realistic, set scores, new) of a model's samples against real shapes |
+| `code/geomscrabble3d/clouds.py`, `cloud_eval.py` | GeomScrabble3D from point clouds: exact surface points, datasets, the cloud as tokens; the model against the exact surface and the grid fit |
 | `code/visualization/viewer.py` | Polyscope viewer for one cube: cube, corner values, mesh, sliders for the values / depth / level; `--load fit.json` |
 | `code/visualization/grid_viewer.py` | Polyscope viewer for grids: examples, fits, cells, displacements; fit from the window |
-| `code/tests/test_*.py` | tests: `test_cubespline`, `test_optimize`, `test_classify`, `test_box` (one cube), `test_grid` (grids), `test_grid_normals` (the method with normals), `test_compress` (grids as video), `test_geomscrabble3d` (the board), `test_geomscrabble3d_model` (tokens and model), `test_geomscrabble3d_data` (shapes and datasets) |
+| `code/tests/test_*.py` | tests: `test_cubespline`, `test_optimize`, `test_classify`, `test_box` (one cube), `test_grid` (grids), `test_grid_normals` (the method with normals), `test_compress` (grids as video), `test_geomscrabble3d` (the board), `test_geomscrabble3d_model` (tokens and model), `test_geomscrabble3d_data` (shapes and datasets), `test_geomscrabble3d_generation` (conditions, batched play, the generation report), `test_geomscrabble3d_clouds` (point clouds) |
 
 **Running.** Run every script from anywhere, e.g. `python code/optimization/optimize.py`
 from the project folder: each script puts `code/` on the Python path itself, and
@@ -1027,6 +1032,21 @@ the smallest mesh at the same distance (bytes):
   were fitted to 2 500–40 000 points, so this compares storage at equal accuracy, not
   reconstruction from a cloud; and only 32³ grids.
 
+## cubefit: OBJ files to a grid (`cubefit/`)
+
+An application in its own folder, documented in [cubefit/README.md](cubefit/README.md):
+
+- **Input:** one or more OBJ files, fitted as one shape. They are read as a triangle soup (no connectivity is used) or as a point cloud.
+- **Fit:** a scalar or warp grid of 8-128 cells per side, with any of the grid methods, with or without normals. Normals are estimated: the line from the triangle or PCA, the direction from the inside/outside test. Optionally coarse to fine (exact refinement between levels).
+- **Output:** the field (`.field.npz`), the mesh at a chosen depth (optionally trimmed where the input has gaps) and a report.
+- **Viewer:** Polyscope, showing the whole grid (vertex values and signs, displacements, crossed cells, the value volume, one cube) and running fits in the background.
+
+It imports `code/grid` and `code/grid_normals` and copies nothing from them.
+
+For 64³ and 128³ the shared code bounds its memory without changing any result:
+- the mesher keeps only the lattice points it uses and can mesh a part of the cells;
+- distance searches run in blocks of 50M entries (`core.geometry.block_rows`, `nearest_k`).
+
 ## GeomScrabble3D (`code/geomscrabble3d`)
 
 A small transformer is to build a grid surface one cube at a time, like tiles in
@@ -1181,3 +1201,180 @@ smaller and simpler than the training shapes (median 36 cubes against 66; blobs,
 holes among the 12 drawn): nothing asks a sample for a size, and closing the surface is
 always a legal move. Next: longer training; conditioning (a size, a coarse shape or a
 point cloud); 16³; warp grids with |D| ≤ 0.5 cell.
+
+### Conditions and the generation report (`generation.py`)
+
+The plan for generating from a text, an image or a point cloud is a small encoder per
+kind of input whose output is a few **condition tokens** before the first move; the game
+and the decoder stay as they are. Step 0 is the smallest such condition, the shape's
+**size** (its number of cubes), with the report that every later condition is measured by.
+
+* **Condition tokens** (`Config.cond`): `"size"` makes one token from log(cubes / 64) (a
+  small MLP); a learned "no condition" token replaces it for 15 % of the training games
+  (`--cond-drop`), so the same model also samples without a size. The tokens sit at the
+  start cube in the 3D rotary encoding: a move sees them at its offset from the start, so
+  the model still sees no absolute position (`test_the_size_reaches_every_move...`: the
+  predictions do not change when the whole game is moved). With the tokens at (0, 0, 0),
+  as first written, a move could read its absolute cell from them.
+* **Start head**: with a condition there is no real shape to take the start cube from,
+  so the model picks it: a distribution over the n³ cells from the last condition token,
+  trained with the start cube's cross-entropy (`--start-weight`). This is the only place
+  where the model knows an absolute cell (where in the box to begin).
+* **Fine-tuning** (`--init`): the conditioned model starts from `shapes8` (the decoder's
+  weights; the condition MLP, the no-condition token and the start head are new).
+* **Batched play** (`play.play_batch`): all games take one transformer call per move
+  (64 games in about 5 s; the earlier tokens are computed again at each move, there is no
+  cache). It plays exactly as `play` (test).
+
+`generation.py` scores a set of samples against real shapes the model never saw
+(validation games [0, N); [N, 2N) give the sizes and start cubes asked for; [2N, 3N) are
+a second real set, the reference row: what the numbers are for real against real):
+
+* **valid**: closed, consistent, watertight, one piece, and at least 2n cubes (the
+  smallest training shape);
+* **realistic**: cubes, volume and area (cells), genus (holes, from V − E + F of the
+  mesh), the principal lengths and their ratios, sphericity; each with its
+  Kolmogorov–Smirnov distance D to the real shapes' (0 the same, 1 no overlap);
+* **set scores** on the Chamfer distance in cells between 256 surface points per shape,
+  centred and turned to their principal axes (sign by the third moment), so a rotated or
+  shifted copy is the same shape and sizes count: **1-NNA** (samples and real shapes
+  pooled, each labelled by its nearest neighbour's set; 50 % is best, the sets cannot be
+  told apart), **coverage** (the share of real shapes that are some sample's nearest),
+  **MMD** (a real shape's nearest sample, on average, in cells);
+* **new**: each sample's distance to its nearest training shape (10 000 of them),
+  against the same for the reference shapes;
+* **open faces** after each move, and the share of games not yet closed; with a size,
+  the cubes asked for against those generated.
+
+```
+python code/geomscrabble3d/train.py --data data/geomscrabble3d/datasets/train8.npz \
+    --val data/geomscrabble3d/datasets/val8.npz --out data/geomscrabble3d/runs/size8 \
+    --init data/geomscrabble3d/runs/shapes8/model.pt --cond size --steps 4000 --batch 64 --lr 2e-4 --warmup 200
+python code/geomscrabble3d/generation.py --val data/geomscrabble3d/datasets/val8.npz \
+    --train data/geomscrabble3d/datasets/train8.npz --out data/geomscrabble3d/generation/step0 \
+    --setting shapes8 data/geomscrabble3d/runs/shapes8/model.pt given-start \
+    --setting "size8, no size" data/geomscrabble3d/runs/size8/model.pt none \
+    --setting "size8, size" data/geomscrabble3d/runs/size8/model.pt size
+python -m pytest code/tests/test_geomscrabble3d_generation.py -q   # 7 tests, about 3 s
+```
+
+**Results at 8³** (`size8`: 4 000 steps of 64 games from `shapes8`, 38 min; report in
+`data/geomscrabble3d/generation/step0`: `report.md`, `generation.json`, `measures.png`,
+`open_faces.png`, `size.png`, galleries; 500 shapes per row, temperature 1, 3.5 min):
+
+| | `shapes8` (real start cubes) | `size8`, no size | `size8`, size asked | real (reference) |
+|---|---|---|---|---|
+| bits per free value (validation) | 3.01 | 2.83 | 2.81 | |
+| valid (closed, watertight, one piece, ≥ 16 cubes) | 90 % | 91 % | 91 % | 99 % |
+| one piece | 92 % | 93 % | 93 % | 99 % |
+| median cubes (real 68) | 39 | 41 | 56 | 69 |
+| with a hole (real 12 %) | 1 % | 2 % | 2 % | 11 % |
+| KS distance: cubes, volume | 0.31, 0.30 | 0.40, 0.38 | **0.12, 0.12** | 0.05, 0.06 |
+| KS distance: sphericity, flatness | 0.22, 0.17 | 0.19, 0.17 | 0.23, 0.16 | 0.04, 0.04 |
+| 1-NNA (50 % best) | 66.2 % | 71.4 % | **65.6 %** | 49.8 % |
+| coverage | 39.8 % | 38.0 % | **45.8 %** | 53.2 % |
+| MMD (cells) | 0.275 | 0.277 | 0.270 | 0.241 |
+| to the nearest training shape, median (cells) | 0.18 | 0.19 | 0.23 | 0.23 |
+
+* **The size works, but falls short.** Generated against asked-for cubes correlate at
+  0.84; the median sample has 0.84 of the cubes asked for (0.89 for the smaller half of
+  the sizes, 0.78 for the larger), 25 % are within 10 %. The size distribution moves from
+  KS 0.31 to 0.12, coverage from 40 % to 46 %. Knowing the size is worth little to the
+  values (2.83 → 2.81 bits); most of the gain over `shapes8` is the extra training.
+* **Still closing early**: the games-not-yet-closed curve (`open_faces.png`) sits left of
+  the real one even with the size; with no size the open faces stay at about 9 against
+  the real 13-15.
+* **Shapes, not only sizes, differ**: holes 2 % against 11 %, one piece 93 % against
+  99 %, sphericity KS about 0.2 in every row. The real shapes have a peak at principal
+  ratios 1 and sphericity 0.95-1 (spheres and other round shapes, `measures.png`) that no
+  model makes: their samples are always a little lopsided. 1-NNA 66 % against the reference 50 %: a
+  nearest-neighbour test still tells samples from real shapes two times in three.
+* **Not copies**: samples are as far from their nearest training shape as new real
+  shapes are (0.18-0.23 against 0.23 cells; smaller shapes are nearer to everything).
+
+Next: the closing bias (guidance with the size, `logits_size + w (logits_size -
+logits_none)`; or the number of cubes still to place as a running condition), holes
+(the torus and the difference recipes), then the point-cloud condition.
+
+### From point clouds (`clouds.py`, `cloud_eval.py`)
+
+Step 1 of the conditions: build the 8³ grid of a shape from a point cloud of its surface.
+
+* **Clouds** (`clouds.py`): the random shapes are fields whose zero set is the exact
+  surface, so the points are exact: a 32³ mesh of the field, sampled uniformly by area,
+  then 3 Newton steps onto f = 0 (|f| ≈ 1e-16; stored as float16, 0.002 cells). The
+  datasets `clouds8_train.npz` (100 000 shapes, seed 0) and `clouds8_val.npz` (2 000,
+  seed 1) are the same shapes as `train8`/`val8`, each with 512 points (10 min, 309 MB).
+* **Start**: a cloud gives no start cube, so a cloud game starts in the cell with
+  surface that holds the most points (`densest_cell`; `board.walk(first=...)`), and the
+  model is started in the densest cell of the cloud it is given (the same cell for 95 %
+  of the full 512-point clouds, 26 % for 128 points: then the model starts elsewhere than
+  in training, any cell with surface is a valid start).
+* **Cloud tokens** (`Config.cond = "cloud"`): one token per cell that holds points, from
+  the points' offsets to the cell's centre (a PointNet: an MLP per point, the maximum over
+  the cell, an MLP), at its cell in the rotary encoding, so a move sees the points at
+  their offset from it and the model still sees no absolute position (test: moving the
+  game and the cloud together changes nothing, moving the cloud alone does). The cloud
+  tokens see each other both ways; padding of clouds of different sizes changes nothing
+  (test).
+* **Views in training** (`random_view`): per game and batch a new view of its 512
+  points: a count log-uniform in 32-512, Gaussian noise uniform in 0-0.1 cells for half
+  of the clouds, and one half of the shape (cut by a random plane through the centroid)
+  for a quarter of them.
+
+`cloud_eval.py` takes fresh exact clouds of validation shapes in six views (64, 256 and
+2048 points; 256 with noise 0.05 and 0.1 cells; one half of 512 points), lets the model
+build the grid (the most likely level for each value) and measures the distance to the
+exact surface (a 32³ mesh of the field; 4000 points on each surface, both ways, in cells).
+The floor is the dataset's own 8³ grid of the exact field (256 levels): a perfect player.
+The baseline is the project's grid fit (`code/grid`, scalar 8³, chamfer method, positions
+only, ray-vote inside/outside) of the same cloud in the same box.
+
+```
+python code/geomscrabble3d/clouds.py --shapes 100000 --seed 0 --out data/geomscrabble3d/datasets/clouds8_train.npz
+python code/geomscrabble3d/clouds.py --shapes 2000 --seed 1 --out data/geomscrabble3d/datasets/clouds8_val.npz
+python code/geomscrabble3d/train.py --data data/geomscrabble3d/datasets/clouds8_train.npz \
+    --val data/geomscrabble3d/datasets/clouds8_val.npz --out data/geomscrabble3d/runs/cloud8 \
+    --init data/geomscrabble3d/runs/shapes8/model.pt --cond cloud --steps 4000 --batch 64 --lr 2e-4 --warmup 200
+python code/geomscrabble3d/cloud_eval.py --model data/geomscrabble3d/runs/cloud8/model.pt \
+    --val data/geomscrabble3d/datasets/clouds8_val.npz --out data/geomscrabble3d/clouds/eval --shapes 200 --baseline 100
+python -m pytest code/tests/test_geomscrabble3d_clouds.py -q   # 5 tests, about 5 s
+```
+
+**Results at 8³** (`cloud8`: 4 000 steps of 64 games from `shapes8`, 98 min (1.1 s per step: the
+cloud tokens add about 100 per game); validation 3.02 bits per value and still falling.
+`data/geomscrabble3d/clouds/eval`: `cloud_eval.json`, `examples.png`, `baseline.json`.)
+Distance to the exact surface, RMS in cells (median; "bad": over 0.25 cells), 200 shapes
+for the model, the first 100 for the grid fit; valid = watertight and one piece:
+
+| cloud | model | model bad | grid fit | fit bad | model nearer | valid, model / fit | bits per value |
+|---|---|---|---|---|---|---|---|
+| 64 points | **0.227** | **36 %** | 0.259 | 51 % | **60 %** | **98 %** / 76 % | 2.96 |
+| 256 points | 0.191 | 26 % | **0.070** | **8 %** | 8 % | 98 % / 100 % | 2.86 |
+| 2048 points | 0.189 | 28 % | **0.046** | **0 %** | 0 % | 96 % / 100 % | 2.83 |
+| 256, noise 0.05 cells | 0.188 | 22 % | **0.081** | **13 %** | 14 % | 98 % / 98 % | 2.87 |
+| 256, noise 0.1 cells | 0.177 | 23 % | **0.136** | 21 % | 31 % | 98 % / 96 % | 2.91 |
+| one half (~256) | 0.502 | 95 % | **0.444** | 91 % | 31 % | 95 % / 100 % | 3.03 |
+| 1 point | no surface | | | | | | 3.29 |
+| the dataset's 8³ grid of the exact field | 0.143 | | | | | 100 % | |
+
+* **The model reaches about the grids it imitates, which are worse than a fit.** Its
+  surfaces are 0.19 cells off, its training grids (the field sampled at the vertices)
+  0.143; the grid fit of 2048 clean points is 0.046, 3x better than those grids: fitted
+  values place the trilinear surface better than sampled ones. More points do not help
+  the model (256 and 2048 the same; it was trained on at most 512).
+* **It wins on sparse clouds**: with 64 points it is nearer on 60 % of the shapes, bad on
+  36 % against 51 %, and 98 % valid against 76 % (the fit's ray vote fails with few points:
+  extra pieces, holes filled; `examples.png` shows three such fits at 256 points, among
+  the fit's 8 % bad ones there). With noise 0.1 the two are close.
+* **Half clouds**: both are poor (about half a cell); the model does not yet make a
+  plausible hidden side.
+* **What the cloud is worth**: 3.29 bits per value from one point, 2.83 from 2048 points;
+  with one point the model makes no surface at all.
+* **Speed**: the model plays 200 shapes in 40-100 s (0.2-0.5 s each, batched, no cache),
+  the grid fit takes 5-20 s per shape.
+
+Next: train on better grids (values fitted to the exact surface, which also lowers the
+model's floor from 0.14 to about 0.05 cells); longer training (the loss was still
+falling); and the model's grid as the start of the grid fit (its topology from few
+points, the fit's accuracy).

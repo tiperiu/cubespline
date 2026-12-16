@@ -106,7 +106,7 @@ import torch
 
 import optimization.classify_optimize as C
 import optimization.optimize as O
-from core.geometry import closest_point_triangle, count_pieces, point_mesh_dist2
+from core.geometry import closest_point_triangle, count_pieces, nearest_k, point_mesh_dist2
 from core.paths import EXAMPLES, FITS, REPO, output_path
 from grid_normals import targets as T
 from grid.grid import DT, Grid, GridModel, basis, basis_grad
@@ -285,7 +285,7 @@ def surface_chamfer(S: torch.Tensor, V: torch.Tensor, F: np.ndarray, target: T.G
     Fi = torch.as_tensor(np.asarray(F, np.int64))
     with torch.no_grad():
         cen = V.detach()[Fi].mean(1)
-        cand = torch.cdist(Q.float(), cen.float()).topk(min(k, len(Fi)), largest=False).indices   # (m, k)
+        cand = nearest_k(Q, cen, min(k, len(Fi)))                                          # (m, k)
     tri = V[Fi[cand]]                                                                     # (m, k, 3, 3)
     cp = closest_point_triangle(Q[:, None, :].expand(-1, cand.shape[1], -1), tri[..., 0, :], tri[..., 1, :],
                                 tri[..., 2, :])

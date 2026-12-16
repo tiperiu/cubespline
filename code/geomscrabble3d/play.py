@@ -7,6 +7,10 @@ is), and chooses the free values one after another (the most likely level, or sa
 with a temperature). The game decides where the next cube goes and when the surface is
 closed, exactly as for the training sequences.
 
+play_batch() plays many games side by side (one transformer call per move for all of
+them), with a condition (e.g. the size) and the start cube chosen by the model when it
+has a start head; it is what generation.py samples with.
+
 compare() measures a played game against a target grid: the same moves (cells in the
 same order) and values, and the distance between the two surfaces, in cells.
 """
@@ -18,18 +22,20 @@ import torch
 
 from geomscrabble3d import board as B
 from geomscrabble3d import tokens as K
-from geomscrabble3d.model import GeomScrabble
+from geomscrabble3d.model import GeomScrabble, take
 
 
 @torch.no_grad()
 def play(model: GeomScrabble, dims: int, start, border: bool = True, temperature: float = 0.0,
          generator: torch.Generator | None = None, max_moves: int | None = None,
-         prefix: dict | None = None, given: int = 0) -> B.Game:
+         prefix: dict | None = None, given: int = 0, cond: dict | None = None) -> B.Game:
     """A game played by the model from the cube at `start` (its 8 values are chosen too).
     With `prefix` (a game's arrays), its first `given` moves are placed as recorded and the
-    model plays the rest. Stops when the surface is closed or after max_moves (default dims^3)."""
+    model plays the rest. Stops when the surface is closed or after max_moves (default dims^3).
+    cond: for a model with condition tokens, e.g. {"size": [cubes]}; None: no condition."""
     model.eval()
     dev = next(model.parameters()).device
+    pre = model.prefix(cond, 1, dev)
     game = B.Game(dims, border)
     move = game.start(start)
     moves, cubes, cells = [], [], []
@@ -50,7 +56,8 @@ def play(model: GeomScrabble, dims: int, start, border: bool = True, temperature
         h = model.hidden(torch.as_tensor(np.array(moves), dtype=torch.float32, device=dev)[None],
                          torch.as_tensor(np.array(cubes), dtype=torch.float32, device=dev)[None],
                          torch.as_tensor(np.array(cells), device=dev)[None],
-                         torch.tensor([len(cells)], device=dev))[0, -1]
+                         torch.tensor([len(cells)], device=dev), pre)
+        h = (h if pre is None else h[0])[0, -1]
         known = move.state == B.KNOWN
         values = np.where(known, move.values, 0.0)
         have = known.copy()
@@ -68,6 +75,76 @@ def play(model: GeomScrabble, dims: int, start, border: bool = True, temperature
         cubes[-1] = values
         move = game.next()
     return game
+
+
+def _sample(logits: torch.Tensor, temperature: float, generator) -> np.ndarray:
+    """(N,) indices: the most likely (temperature 0) or sampled, on the CPU generator."""
+    if temperature <= 0:
+        return logits.argmax(-1).cpu().numpy()
+    p = torch.softmax(logits.float() / temperature, -1).cpu()
+    return torch.multinomial(p, 1, generator=generator)[:, 0].numpy()
+
+
+@torch.no_grad()
+def play_batch(model: GeomScrabble, count: int, dims: int, border: bool = True, temperature: float = 1.0,
+               generator: torch.Generator | None = None, max_moves: int | None = None,
+               starts=None, cond: dict | None = None, start_temperature: float | None = None) -> list[B.Game]:
+    """`count` games played side by side. starts (count, 3): the start cubes; None: the
+    model's start head picks them (at start_temperature, default `temperature`). cond: for
+    a model with condition tokens, {"size": (count,) cubes} or None (no condition). Each
+    game ends when its surface is closed or after max_moves (default dims^3) moves."""
+    model.eval()
+    dev = next(model.parameters()).device
+    pre = model.prefix(cond, count, dev)
+    games = [B.Game(dims, border) for _ in range(count)]
+    if starts is None:
+        if pre is None:
+            raise ValueError("this model has no start head: give the start cubes")
+        e = torch.zeros(count, 0, device=dev)
+        _, hp = model.hidden(e[..., None].expand(count, 0, K.MOVE_FEATURES), e[..., None].expand(count, 0, 8),
+                             e[..., None].expand(count, 0, 3).long(), torch.zeros(count, dtype=torch.long, device=dev), pre)
+        st = _sample(model.start_logits(hp), temperature if start_temperature is None else start_temperature, generator)
+        starts = np.stack([st // dims ** 2, st // dims % dims, st % dims], 1)
+    offered = [g.start(tuple(int(x) for x in c)) for g, c in zip(games, starts)]
+    moves = [[] for _ in range(count)]
+    cubes = [[] for _ in range(count)]
+    cells = [[] for _ in range(count)]
+    active = list(range(count))
+    for _ in range(max_moves or dims ** 3):
+        active = [i for i in active if offered[i] is not None]
+        if not active:
+            break
+        for i in active:
+            mv = offered[i]
+            moves[i].append(K.move_features(mv.state, mv.values, mv.direction))
+            cubes[i].append(np.zeros(8))
+            cells[i].append(mv.cell)
+        A, t = len(active), len(cells[active[0]])
+        h = model.hidden(torch.as_tensor(np.array([moves[i] for i in active]), dtype=torch.float32, device=dev),
+                         torch.as_tensor(np.array([cubes[i] for i in active]), dtype=torch.float32, device=dev),
+                         torch.as_tensor(np.array([cells[i] for i in active]), device=dev),
+                         torch.full((A,), t, device=dev), take(pre, torch.as_tensor(active, device=dev)))
+        h = (h if pre is None else h[0])[:, -1]                                   # (A, d)
+        state = np.array([offered[i].state for i in active])                      # (A, 8)
+        known = state == B.KNOWN
+        values = np.where(known, np.nan_to_num(np.array([offered[i].values for i in active])), 0.0)
+        have = known.copy()
+        for n in range(8):
+            rows = np.flatnonzero(~known[:, n])
+            if not len(rows):
+                continue
+            r = torch.as_tensor(rows, device=dev)
+            logits = model.corner_logits(h[r], torch.as_tensor(values[rows], dtype=torch.float32, device=dev),
+                                         torch.as_tensor(have[rows], device=dev),
+                                         torch.full((len(rows),), n, device=dev),
+                                         torch.as_tensor(state[rows, n] == B.OUTSIDE, device=dev))
+            values[rows, n] = K.from_level(_sample(logits, temperature, generator))
+            have[rows, n] = True
+        for j, i in enumerate(active):
+            games[i].place(offered[i], values[j])
+            cubes[i][-1] = values[j]
+            offered[i] = games[i].next()
+    return games
 
 
 def surface_distance(G1: np.ndarray, G2: np.ndarray, depth: int = 2) -> dict:
