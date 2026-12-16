@@ -3,7 +3,7 @@ fitted.py -- GeomScrabble3D training grids fitted to the surface, not sampled.
 
 The corner values have no meaning of their own: only the isosurface they make counts.
 A grid made by evaluating a shape's field at the vertices ("sampled", as data.py and
-clouds.py do) gives the values a meaning (a distance) and places the trilinear surface
+clouds.py do) is only one way to choose them, and it places the trilinear surface
 worse than a fit of the same values (0.14 against about 0.05 cells at 8^3). Here each
 random shape's 8^3 scalar grid is fitted by the project's grid fit (code/grid,
 grid_optimize.fit, chamfer method) to exact points of its surface, with the exact

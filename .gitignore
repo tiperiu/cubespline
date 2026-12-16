@@ -11,3 +11,5 @@ imgui.ini
 !cubefit/data/**/*.obj
 !cubefit/data/*.obj
 cubefit/results/
+# fits written by cubeview / cubefit in the folder they are called from
+cubefit_results/

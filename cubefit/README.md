@@ -39,6 +39,7 @@ python cubefit/fit.py cubefit/data/open_sphere_soup.obj --inside winding --trim 
 python cubefit/fit.py --remesh cubefit/results/X.field.npz --mesh-depth 3
 python cubefit/viewer.py                                               # pick inputs and fits in the window
 python cubefit/viewer.py --field cubefit/results/X.field.npz           # open a saved fit
+python cubefit/viewer.py --folder ~/models                             # inputs from ~/models, fits to ~/models/cubefit_results
 ```
 
 - **Help:** `python cubefit/fit.py --help` lists every option with its default.
@@ -173,12 +174,12 @@ Every option of `pipeline.FitOptions` is a command-line flag (`--name-with-dashe
 
 ## The viewer
 
-`python cubefit/viewer.py [inputs] [--field F] [--up y|z]`. It is Polyscope; the panel has five sections:
+`python cubefit/viewer.py [inputs] [--field F] [--folder DIR] [--up y|z]`. Without `--folder` it works in the project: the input list is `cubefit/data`, fits go to `cubefit/results`. With `--folder DIR` the list holds the OBJ files of DIR and its subfolders (two levels, without fitted meshes), fits go to `DIR/cubefit_results`, and paths show relative to DIR. It is Polyscope; the panel has five sections:
 
 - **Input:** a test file, a test folder (as one shape) or any paths; read as soup or points. A soup is coloured by file.
 - **Fit:**
   - the main options at the top, every other option under "All options";
-  - **Fit** runs in the background, so the window stays live; **Cancel** stops between stages;
+  - **Fit** runs in a separate process, so the window stays live and the fit runs at full speed; **Cancel** stops it at once. (In a thread it barely moved: Polyscope's window loop holds Python's lock, the GIL, and lets go of it about once per frame.)
   - the log shows below, and the result is saved and shown.
 - **Results:** open a saved fit with its input; mesh it again at another depth, with or without trimming.
 - **Show the grid**, the whole grid, not one cube:
@@ -250,7 +251,7 @@ The sphere and torus rows are from before the bubble removal and the per-level s
 
 ## Tests
 
-`.venv/bin/python -m pytest cubefit/tests -q`: 20 tests, about 3 minutes. They cover:
+`.venv/bin/python -m pytest cubefit/tests -q`: 22 tests, about 3 minutes. They cover:
 - reading OBJ files;
 - several files as one shape;
 - normal orientation on a flipped soup;
@@ -267,7 +268,9 @@ The sphere and torus rows are from before the bubble removal and the per-level s
 - a cloud with normals;
 - logistic;
 - the ES limit;
-- the command line.
+- the command line;
+- a fit started from the viewer while its window loop runs (Polyscope's mock backend, no window);
+- every widget of the viewer's panel with its own ImGui ID.
 
 ## Files
 

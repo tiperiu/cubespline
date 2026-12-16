@@ -214,3 +214,72 @@ def test_a_bubble_away_from_the_input_is_removed():
     assert GO.quick_check(m, G, target, 2)[1] == 2
     G2 = PL.remove_bubbles(m, G, target, 2, 1.0, PL.Progress(**QUIET))
     assert GO.quick_check(m, G2, target, 2)[1] == 1
+
+
+def test_viewer_fit_runs_while_the_window_draws(tmp_path):
+    """Fit from the viewer, with Polyscope's loop running (mock backend: no window). In a
+    thread the fit barely moved, since the loop holds the GIL; in its own process it runs
+    at full speed and its result opens when it is saved."""
+    import time
+    import polyscope as ps
+    from cubefit import viewer as VW
+    if not ps.is_initialized():
+        ps.init("openGL_mock")
+    app = VW.App([DATA / "sphere_soup.obj"])
+    app.opts.res = 8
+    app.out = str(tmp_path)
+    ps.set_user_callback(app.ui)
+    app.start_fit()
+    t0 = time.time()
+    while (app.running() or app.queue is not None) and time.time() - t0 < 240:
+        ps.show(forFrames=30)
+    assert app.error == ""
+    assert app.fld is not None and ps.has_surface_mesh("fit")
+    assert time.time() - t0 < 120
+    assert list(tmp_path.glob("*.field.npz"))
+
+
+def test_viewer_widgets_have_unique_ids(tmp_path):
+    """No two widgets of the panel share an ImGui ID (the same label in the same ID scope).
+    The Fit button and the Fit section header once did: ImGui showed a programmer error."""
+    import collections
+    import polyscope as ps
+    import polyscope.imgui as psim
+    from cubefit import viewer as VW
+    if not ps.is_initialized():
+        ps.init("openGL_mock")
+    res = PL.fit([DATA / "sphere_soup.obj"], quick(res=8), tmp_path, pr=PL.Progress(**QUIET))
+    app = VW.App()
+    app.open_field(res.files["field"])
+    app.cube_on = True
+    stack, seen, saved = [], collections.Counter(), {}
+
+    def record(name, opens_scope=False):
+        real = saved[name] = getattr(psim, name)
+
+        def f(label, *a, **k):
+            if name == "TreeNode":
+                psim.SetNextItemOpen(True)              # look inside "All options" too
+            seen[(tuple(stack), label)] += 1
+            r = real(label, *a, **k)
+            if opens_scope and r is True:
+                stack.append(label)
+            return r
+        setattr(psim, name, f)
+    for n in ("Button", "Checkbox", "Combo", "InputText", "InputInt", "InputDouble", "SliderInt", "CollapsingHeader"):
+        record(n)
+    record("TreeNode", opens_scope=True)
+    for n in ("PushID", "PopID", "TreePop"):
+        saved[n] = getattr(psim, n)
+    psim.PushID = lambda s: (stack.append(s), saved["PushID"](s))[1]
+    psim.PopID = lambda: (stack.pop(), saved["PopID"]())[1]
+    psim.TreePop = lambda: (stack.pop(), saved["TreePop"]())[1]
+    try:
+        ps.set_user_callback(app.ui)
+        ps.show(forFrames=1)
+    finally:
+        for n, f in saved.items():
+            setattr(psim, n, f)
+        ps.clear_user_callback()
+    assert len(seen) > 60                               # the whole panel was drawn
+    assert [k for k, c in seen.items() if c > 1] == []

@@ -21,7 +21,9 @@ Methods (--method):
                     a small second-difference smoothness term, and a weak pull of every
                     vertex towards the same signed-distance estimate, which keeps the
                     vertices far from the target well defined (no spurious surfaces there);
-                the result is about the signed distance, in cell units. It is solved for
+                the values follow that estimate, which is only a first guess: they have
+                no meaning of their own, and the later stages move them wherever the
+                surface f = 0 needs them. It is solved for
                 each pull weight in --anchor-weights (0.03, 0.3) and the result with the
                 fewest surface pieces, then the lowest RMS, is kept.
              2. Sampson fit (L-BFGS, no mesh): f(q)^2 / |grad f(q)|^2 at the target points
@@ -180,7 +182,7 @@ def fit_closed_form(grid: Grid, target: T.GridTarget, shell: tuple, off_weight=1
 # Stage 2: Sampson fit
 # ============================================================================
 SHELL_CELLS = (0.25, 1.5)          # shell_points: offsets from the target, in cells
-SHELL_MARGIN = 1.0                  # sign term: y f >= SHELL_MARGIN * d (f is about the signed distance in cells)
+SHELL_MARGIN = 1.0                  # sign term: y f / (h |grad f|) >= SHELL_MARGIN * d (both in cells)
 
 
 def shell_points(target: T.GridTarget, grid: Grid, n=6000, seed=0) -> tuple:

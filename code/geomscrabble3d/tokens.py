@@ -1,10 +1,11 @@
 """
 tokens.py -- GeomScrabble3D games as model inputs: values in cells, 256 levels, tokens.
 
-Values. The surface does not change when G is multiplied by a positive number, so each
-grid is first divided by the median |grad G| per cell over its cells with surface: the
-values are then about a distance in cell widths (the fits' own G is 2-3x steeper).
-Each value is then one of 256 levels over [-3, 3] cells (steps of 3/128 = 0.023): 128
+Values. The values have no meaning of their own: only the surface G = 0 counts, and it
+does not change when G is multiplied by a positive number. That scale is free, so each
+grid is divided by the median |grad G| per cell over its cells with surface: a choice of
+units (G then changes by about 1 per cell near the surface), not a statement about the
+values. Each value is then one of 256 levels over [-3, 3] (steps of 3/128 = 0.023): 128
 levels below 0 and 128 at or above, so a level never changes a sign (0 is outside). The
 grid is quantized before the game is played, so the game, the tokens and the model all
 see the same values, and the moves are the same as with the original values (the signs

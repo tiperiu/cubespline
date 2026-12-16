@@ -11,8 +11,8 @@ viewer.py -- look at inputs and fitted grids, and run fits (Polyscope).
 The panel:
   Input     a test file, a folder of them (one shape), or any paths; read as a soup or points
   Fit       every option of pipeline.FitOptions (the main ones at the top, the rest under
-            "All options"); Fit runs in the background (the window stays live, Cancel stops
-            it between stages) and writes the field, mesh and report to the output folder
+            "All options"); Fit runs in a separate process (the window stays live; Cancel
+            stops it at once) and writes the field, mesh and report to the output folder
   Results   saved fits (*.field.npz): open one, mesh it again at another depth, trim it
   Show      the input; the fitted surface; the WHOLE GRID: the domain, the cells the
             surface crosses, every vertex with its value (colour, sign) and, for warp, its
@@ -31,7 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import argparse  # noqa: E402
 import glob  # noqa: E402
-import threading  # noqa: E402
+import os  # noqa: E402
+import multiprocessing as mp  # noqa: E402
+import queue as queue_mod  # noqa: E402
 import traceback  # noqa: E402
 import typing  # noqa: E402
 from dataclasses import fields  # noqa: E402
@@ -58,19 +60,49 @@ CHOICES = {"res": [str(r) for r in PL.RESOLUTIONS], "model": ["scalar", "warp"],
            "hierarchical": ["auto (on from 64)", "on", "off"]}
 
 
+# The folders the viewer works in. Run directly: the project (inputs from cubefit/data,
+# fits to cubefit/results). With --folder DIR (what the cubeview launcher passes, the folder
+# it is called from): inputs from DIR, fits to DIR/cubefit_results, paths shown relative to DIR.
+BASE, DATA_DIR, RESULTS_DIR = PROJECT, DATA, RESULTS
+RESULTS_NAME = "cubefit_results"
+MAX_DEPTH, MAX_INPUTS = 2, 300                 # how deep and how many OBJ files the input list looks for
+
+
+def set_folder(folder):
+    global BASE, DATA_DIR, RESULTS_DIR
+    BASE = DATA_DIR = Path(folder).resolve()
+    RESULTS_DIR = BASE / RESULTS_NAME
+
+
 def rel(p) -> str:
     try:
-        return str(Path(p).resolve().relative_to(PROJECT))
+        return str(Path(p).resolve().relative_to(BASE))
     except ValueError:
         return str(p)
 
 
+def find_objs(folder: Path) -> list:
+    """The OBJ files in the folder and its subfolders (MAX_DEPTH levels, MAX_INPUTS at most),
+    without hidden folders, the results folders and fitted meshes (an OBJ next to its .field.npz)."""
+    found = []
+    for root, dirs, files in os.walk(folder):
+        r = Path(root)
+        depth = len(r.relative_to(folder).parts)
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in (RESULTS_NAME, "results")
+                         and depth < MAX_DEPTH)
+        for f in sorted(files):
+            if f.lower().endswith(".obj") and not (r / (f[:-4] + ".field.npz")).exists():
+                found.append(r / f)
+        if len(found) >= MAX_INPUTS:
+            break
+    return found[:MAX_INPUTS]
+
+
 def input_choices() -> list:
-    """Test inputs: every OBJ in cubefit/data, and every folder of OBJs there as one shape."""
-    out = []
-    for p in sorted(DATA.rglob("*.obj")):
-        out.append(rel(p))
-    for d in sorted({p.parent for p in DATA.rglob("*.obj")} - {DATA}):
+    """Inputs: every OBJ in the data folder, and every subfolder of OBJs as one shape."""
+    objs = find_objs(DATA_DIR)
+    out = [rel(p) for p in objs]
+    for d in sorted({p.parent for p in objs} - {DATA_DIR}):
         out.append(rel(d) + "/*.obj")
     return out
 
@@ -82,9 +114,36 @@ def result_choices(folder) -> list:
 def expand(text: str) -> list:
     out = []
     for tok in text.split():
-        p = tok if Path(tok).is_absolute() else str(PROJECT / tok)
+        p = tok if Path(tok).is_absolute() else str(BASE / tok)
         out.extend(sorted(glob.glob(p)) or [p])
     return out
+
+
+class QueueProgress(PL.Progress):
+    """The progress of a fit in its own process: every line also goes to the viewer."""
+
+    def __init__(self, queue):
+        super().__init__(echo=True)
+        self.queue = queue
+
+    def log(self, msg: str):
+        super().log(msg)
+        self.queue.put(("line", msg))
+
+    def at(self, stage: str):
+        self.queue.put(("stage", stage))
+        super().at(stage)
+
+
+def fit_process(paths, opts, out_dir, queue):
+    """Run one fit in a separate process. In a thread of the viewer it barely moved:
+    Polyscope's window loop holds Python's lock (the GIL) and lets go of it about once
+    per frame, so a fit that takes 30 s alone had not left stage 1 after 5 minutes."""
+    try:
+        res = PL.fit(paths, opts, out_dir, pr=QueueProgress(queue))
+        queue.put(("done", res.files["field"]))
+    except Exception:  # noqa: BLE001
+        queue.put(("error", traceback.format_exc()))
 
 
 class App:
@@ -92,13 +151,13 @@ class App:
         self.inputs = input_choices()
         self.input_idx = 0
         self.paths = " ".join(rel(p) for p in inputs) if inputs else (self.inputs[0] if self.inputs else "")
-        self.out = rel(RESULTS)
-        self.results = result_choices(RESULTS)
+        self.out = rel(RESULTS_DIR)
+        self.results = result_choices(RESULTS_DIR)
         self.result_idx = 0
         self.opts = PL.FitOptions()
         self.hier = 0
         self.shape, self.fld, self.mesh = None, None, None
-        self.worker, self.pr, self.pending, self.error = None, None, None, ""
+        self.proc, self.queue, self.pr, self.error = None, None, None, ""
         self.status = ""
         self.depth, self.trim = 2, 0.0
         self.show_corners, self.corner_all, self.show_cells, self.show_volume = True, False, False, False
@@ -119,25 +178,62 @@ class App:
         except Exception as e:  # noqa: BLE001
             self.error = f"input: {e}"
 
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.is_alive()
+
     def start_fit(self):
-        if self.worker and self.worker.is_alive():
+        if self.running():
             return
         o = PL.FitOptions(**{f.name: getattr(self.opts, f.name) for f in fields(PL.FitOptions)})
         o.hierarchical = [None, True, False][self.hier]
         paths = expand(self.paths)
-        self.pr = PL.Progress(echo=True)
-        self.error, self.pending = "", None
+        if not paths:
+            self.error = "fit: no input files (choose test data or type paths, then Fit)"
+            return
+        self.pr = PL.Progress(echo=False)               # the lines, as the fit's process sends them
+        self.error = ""
+        ctx = mp.get_context("spawn")
+        self.queue = ctx.Queue()
+        self.proc = ctx.Process(target=fit_process, args=(paths, o, str(BASE / self.out), self.queue), daemon=True)
+        self.proc.start()
+        self.pr.log(f"fit started (process {self.proc.pid}); the terminal shows every line")
 
-        def run():
+    def cancel_fit(self):
+        if self.running():
+            self.proc.terminate()
+            self.proc.join(2)
+        self.proc, self.queue = None, None
+        self.error = "cancelled"
+
+    def poll_fit(self):
+        """Take what the fit's process sent since the last frame; open its result when done."""
+        if self.queue is None:
+            return
+        done = None
+        while True:
             try:
-                self.pending = PL.fit(paths, o, PROJECT / self.out, pr=self.pr)
-            except PL.Cancelled:
-                self.error = "cancelled"
-            except Exception as e:  # noqa: BLE001
-                traceback.print_exc()
-                self.error = f"fit: {e}"
-        self.worker = threading.Thread(target=run, daemon=True)
-        self.worker.start()
+                kind, value = self.queue.get_nowait()
+            except (queue_mod.Empty, OSError, ValueError):
+                break
+            if kind == "line":
+                self.pr.lines.append(value)
+            elif kind == "stage":
+                self.pr.stage = value
+            elif kind == "done":
+                done = value
+            elif kind == "error":
+                print(value, flush=True)
+                self.error = "fit: " + value.strip().splitlines()[-1]
+                self.proc, self.queue = None, None
+                return
+        if done is not None:
+            self.proc.join(5)
+            self.proc, self.queue = None, None
+            self.results = result_choices(BASE / self.out)
+            self.open_field(done)
+        elif self.proc is not None and not self.proc.is_alive():
+            self.error = f"fit: the process stopped (exit code {self.proc.exitcode})"
+            self.proc, self.queue = None, None
 
     def open_field(self, path):
         try:
@@ -379,82 +475,89 @@ class App:
             setattr(o, name, v)
 
     def ui(self):
-        if self.pending is not None:                          # a fit finished in the background
-            res, self.pending = self.pending, None
-            self.fld, self.mesh = res.field, (res.mesh[0], res.mesh[1])
-            self.shape = res.shape
-            self.draw_input()
-            self.status = self.describe_fit()
-            self.results = result_choices(PROJECT / self.out)
-            self.draw_fit()
+        self.poll_fit()                                       # a fit running in its own process
         psim.PushItemWidth(170)
-        if psim.CollapsingHeader("Input", psim.ImGuiTreeNodeFlags_DefaultOpen):
-            if self.inputs:
-                ch, self.input_idx = psim.Combo("test data", self.input_idx, self.inputs)
-                if ch:
-                    self.paths = self.inputs[self.input_idx]
-            _, self.paths = psim.InputText("paths", self.paths)
-            self.option_widget("as_kind")
-            if psim.Button("Load"):
-                self.load_input()
-        if psim.CollapsingHeader("Fit", psim.ImGuiTreeNodeFlags_DefaultOpen):
-            for name in MAIN:
-                self.option_widget(name)
-            if psim.TreeNode("All options"):
-                for f in fields(PL.FitOptions):
-                    if f.name not in MAIN and f.name != "as_kind":
-                        self.option_widget(f.name)
-                psim.TreePop()
-            _, self.out = psim.InputText("output folder", self.out)
-            running = self.worker is not None and self.worker.is_alive()
-            if not running and psim.Button("Fit"):
-                self.start_fit()
-            if running:
-                if psim.Button("Cancel"):
-                    self.pr.cancelled = True
-                psim.SameLine()
-                psim.TextUnformatted(f"running: {self.pr.stage}")
-            if self.pr is not None:
-                psim.TextUnformatted("\n".join(ln for ln in self.pr.lines[-8:] if not ln.startswith("  iter")))
-        if psim.CollapsingHeader("Results", psim.ImGuiTreeNodeFlags_DefaultOpen):
-            if psim.Button("Refresh"):
-                self.results = result_choices(PROJECT / self.out)
-            if self.results:
-                psim.SameLine()
-                _, self.result_idx = psim.Combo("saved", min(self.result_idx, len(self.results) - 1), self.results)
-                if psim.Button("Open"):
-                    self.open_field(PROJECT / self.results[self.result_idx])
-            if self.fld is not None:
-                _, self.depth = psim.SliderInt("mesh depth", self.depth, 0, 4)
-                _, self.trim = psim.InputDouble("trim (cells, 0 off)", self.trim, format="%.3g")
-                if psim.Button("Mesh again"):
-                    self.remesh()
-        if self.fld is not None and psim.CollapsingHeader("Show the grid", psim.ImGuiTreeNodeFlags_DefaultOpen):
-            c1, self.show_corners = psim.Checkbox("vertices (value, sign, D)", self.show_corners)
-            psim.SameLine()
-            c2, self.corner_all = psim.Checkbox("all, not only the crossed cells'", self.corner_all)
-            c3, self.show_cells = psim.Checkbox("cells the surface crosses", self.show_cells)
-            c4, self.show_volume = psim.Checkbox("value field as a volume", self.show_volume)
-            if c1 or c2 or c3 or c4:
-                self.draw_grid()
-            c5, self.cube_on = psim.Checkbox("one cube", self.cube_on)
-            if self.cube_on:
-                g = self.fld.grid
-                c6 = False
-                for a, axis in enumerate("ijk"):
-                    ch, self.cube[a] = psim.SliderInt(axis, self.cube[a], 0, g.dims[a] - 1)
-                    c6 |= ch
-                if c5 or c6:
-                    self.draw_cube()
-                self.cube_table()
-            elif c5:
-                self.draw_cube()
+        sections = (("Input", self.ui_input), ("Fit", self.ui_fit), ("Results", self.ui_results),
+                    ("Show the grid", self.ui_grid))
+        for title, draw in sections:
+            if title == "Show the grid" and self.fld is None:
+                continue
+            if psim.CollapsingHeader(title, psim.ImGuiTreeNodeFlags_DefaultOpen):
+                psim.PushID(title)        # each section its own ID scope: the Fit button and the Fit header
+                draw()                    # had the same ID, which ImGui reports as a programmer error
+                psim.PopID()
         if self.status:
             psim.Separator()
             psim.TextUnformatted(self.status)
         if self.error:
             psim.TextColored((1, 0.3, 0.3, 1), self.error)
         psim.PopItemWidth()
+
+    def ui_input(self):
+        psim.TextUnformatted(f"folder: {BASE}")
+        if self.inputs:
+            ch, self.input_idx = psim.Combo("OBJ files", self.input_idx, self.inputs)
+            if ch:
+                self.paths = self.inputs[self.input_idx]
+        _, self.paths = psim.InputText("paths", self.paths)
+        self.option_widget("as_kind")
+        if psim.Button("Load"):
+            self.load_input()
+
+    def ui_fit(self):
+        for name in MAIN:
+            self.option_widget(name)
+        if psim.TreeNode("All options"):
+            for f in fields(PL.FitOptions):
+                if f.name not in MAIN and f.name != "as_kind":
+                    self.option_widget(f.name)
+            psim.TreePop()
+        _, self.out = psim.InputText("output folder", self.out)
+        running = self.running()
+        if not running and psim.Button("Fit"):
+            self.start_fit()
+        if running:
+            if psim.Button("Cancel"):
+                self.cancel_fit()
+            psim.SameLine()
+            psim.TextUnformatted(f"running: {self.pr.stage}")
+        if self.pr is not None:
+            psim.TextUnformatted("\n".join(ln for ln in self.pr.lines[-8:] if not ln.startswith("  iter")))
+
+    def ui_results(self):
+        if psim.Button("Refresh"):
+            self.results = result_choices(BASE / self.out)
+        if self.results:
+            psim.SameLine()
+            _, self.result_idx = psim.Combo("saved", min(self.result_idx, len(self.results) - 1), self.results)
+            if psim.Button("Open"):
+                self.open_field(BASE / self.results[self.result_idx])
+        if self.fld is not None:
+            _, self.depth = psim.SliderInt("mesh depth", self.depth, 0, 4)
+            _, self.trim = psim.InputDouble("trim (cells, 0 off)", self.trim, format="%.3g")
+            if psim.Button("Mesh again"):
+                self.remesh()
+
+    def ui_grid(self):
+        c1, self.show_corners = psim.Checkbox("vertices (value, sign, D)", self.show_corners)
+        psim.SameLine()
+        c2, self.corner_all = psim.Checkbox("all, not only the crossed cells'", self.corner_all)
+        c3, self.show_cells = psim.Checkbox("cells the surface crosses", self.show_cells)
+        c4, self.show_volume = psim.Checkbox("value field as a volume", self.show_volume)
+        if c1 or c2 or c3 or c4:
+            self.draw_grid()
+        c5, self.cube_on = psim.Checkbox("one cube", self.cube_on)
+        if self.cube_on:
+            g = self.fld.grid
+            c6 = False
+            for a, axis in enumerate("ijk"):
+                ch, self.cube[a] = psim.SliderInt(axis, self.cube[a], 0, g.dims[a] - 1)
+                c6 |= ch
+            if c5 or c6:
+                self.draw_cube()
+            self.cube_table()
+        elif c5:
+            self.draw_cube()
 
     def cube_table(self):
         g = self.fld.grid
@@ -476,10 +579,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("inputs", nargs="*", help="OBJ files (one shape)")
     ap.add_argument("--field", help="a saved fit (.field.npz)")
+    ap.add_argument("--folder", help="work in this folder: its OBJ files are the inputs, fits go to "
+                                     f"FOLDER/{RESULTS_NAME} (default: the project's cubefit/data and cubefit/results)")
     ap.add_argument("--screenshot", help="render one picture to this file and quit")
     ap.add_argument("--show", default="", help="with --screenshot: comma list of cells,volume,all,cube,input")
     ap.add_argument("--up", default="y", choices=["x", "y", "z"], help="the up direction of the models")
     args = ap.parse_args(argv)
+    if args.folder:
+        set_folder(args.folder)
     ps.set_program_name("cubefit")
     ps.set_up_dir(f"{args.up}_up")
     ps.init()

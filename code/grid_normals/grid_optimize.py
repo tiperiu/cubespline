@@ -32,7 +32,9 @@ Methods (--method):
                     vertex towards its estimated signed distance (distance to the nearest
                     target point, signed by the target's inside/outside), which keeps the
                     vertices far from the target well defined (no spurious surfaces there);
-                the result is about the signed distance, in cell units. It is solved for
+                the values follow that estimate, which is only a first guess: they have
+                no meaning of their own, and the later stages move them wherever the
+                surface f = 0 needs them. It is solved for
                 each pull weight in --anchor-weights (0.03 suits shapes several cells
                 thick, 0.3 thin ones) and the result with the fewest surface pieces,
                 then the lowest RMS, is kept.
@@ -192,7 +194,8 @@ def fit_closed_form(grid: Grid, target: T.GridTarget, normal_weight=1.0, smooth_
 # Stage 2: Sampson fit
 # ============================================================================
 SHELL_CELLS = (0.25, 1.5)          # shell_points: offsets from the target, in cells
-SHELL_MARGIN = 1.0                  # sign term: y f >= SHELL_MARGIN * d (f is about the signed distance in cells)
+SHELL_MARGIN = 1.0                  # sign term: y f >= SHELL_MARGIN * d, on f itself: it assumes G changes by
+                                    # about 1 per cell near the surface, as after stage 1 (code/grid divides by h |grad f|)
 
 
 def shell_points(target: T.GridTarget, grid: Grid, n=6000, seed=0) -> tuple:

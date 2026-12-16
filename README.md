@@ -66,6 +66,7 @@ cubespline/
 | `code/geomscrabble3d/shapes.py`, `data.py`, `evaluate.py` | GeomScrabble3D: random shapes (rotated, shifted), datasets of their games, measuring a model (bits, completion, samples) |
 | `code/geomscrabble3d/generation.py` | GeomScrabble3D: the generation report (valid, realistic, set scores, new) of a model's samples against real shapes |
 | `code/geomscrabble3d/clouds.py`, `cloud_eval.py` | GeomScrabble3D from point clouds: exact surface points, datasets, the cloud as tokens; the model against the exact surface and the grid fit |
+| `code/geomscrabble3d/fitted.py` | GeomScrabble3D training grids fitted to the surface instead of sampled (`--pilot N`: 300 shapes, 0.05 cells off against 0.14 sampled) |
 | `code/visualization/viewer.py` | Polyscope viewer for one cube: cube, corner values, mesh, sliders for the values / depth / level; `--load fit.json` |
 | `code/visualization/grid_viewer.py` | Polyscope viewer for grids: examples, fits, cells, displacements; fit from the window |
 | `code/tests/test_*.py` | tests: `test_cubespline`, `test_optimize`, `test_classify`, `test_box` (one cube), `test_grid` (grids), `test_grid_normals` (the method with normals), `test_compress` (grids as video), `test_geomscrabble3d` (the board), `test_geomscrabble3d_model` (tokens and model), `test_geomscrabble3d_data` (shapes and datasets), `test_geomscrabble3d_generation` (conditions, batched play, the generation report), `test_geomscrabble3d_clouds` (point clouds) |
@@ -600,8 +601,9 @@ moves from a convex surface end up outside about twice as often).
    result with the fewest surface pieces, then the lowest RMS, is kept. (With normals,
    the second term was `h ∇f(q) = n` at the target points.)
 2. **Sampson fit** (L-BFGS, no mesh, tight tolerances) of `f(q)² / |∇f(q)|²` plus a
-   **sign term** `--shell-weight · mean(relu(d − y f)²)` at the labelled points (`f`
-   is about the signed distance in cells): the scalar grid first, then for the warp
+   **sign term** `--shell-weight · mean(relu(d − y f / (h|∇f|))²)` at the labelled
+   points (`f / (h|∇f|)` is the first-order distance to the surface in cells; neither
+   term changes when G is scaled): the scalar grid first, then for the warp
    model `G` and `D` together, plus `--disp-penalty · mean(D²)`. The Sampson loss only
    sees the target points; without the sign term the field made small bubbles of the
    wrong sign 0.5–1 cell off the surface, extra surface pieces that got the stage
@@ -1096,9 +1098,11 @@ About 2 values per cube: 1.9–2.0 on the scans and the large sphere, up to 2.6 
 
 ### The model (`tokens.py`, `model.py`, `play.py`, `train.py`)
 
-**Values.** G is divided by the median |∇G| per cell over the cells with surface, so it
-is about a distance in cells (the fits' own G is 2–3× steeper; the surface does not
-change), then each value becomes one of 256 levels over ±3 cells (step 0.023): 128 below
+**Values.** The values have no meaning of their own; only the surface G = 0 counts, and
+it does not change when G is multiplied by a positive number. That free scale is fixed by
+dividing G by the median |∇G| per cell over the cells with surface (a choice of units: G
+then changes by about 1 per cell near the surface). Each value then becomes one of 256
+levels over ±3 (step 0.023): 128 below
 0 and 128 at or above, so a level never changes a sign. The grid is quantized before the
 game is played, so the moves are those of the original grid.
 
@@ -1150,8 +1154,10 @@ alone cannot): conditioning or sampling, with the many shapes of step 3.
 
 **The shapes.** 1–3 primitives (sphere, ellipsoid, box with rounded edges, torus,
 capsule, cylinder) with random sizes, turned and placed near the first one, combined by
-union, smooth union, difference or intersection. G is the signed distance (exact for
-the primitives, a bound for the combinations), so no fit is needed. Then the whole shape
+union, smooth union, difference or intersection. The grid's values are the shape's
+signed distance (exact for the primitives, a bound for the combinations) sampled at the
+vertices: a quick way to make many grids, not the best values for the surface (a fit
+places it about 3× nearer, see "From point clouds"). Then the whole shape
 is turned by a uniform random rotation (any angle: the grid has fixed axes, so every
 rotation gives other values), scaled to a largest half-extent of 0.3–0.8 of the box,
 centred and moved by a random shift of up to 1 cell per axis (any fraction of a cell: a
@@ -1326,7 +1332,9 @@ Step 1 of the conditions: build the 8³ grid of a shape from a point cloud of it
 2048 points; 256 with noise 0.05 and 0.1 cells; one half of 512 points), lets the model
 build the grid (the most likely level for each value) and measures the distance to the
 exact surface (a 32³ mesh of the field; 4000 points on each surface, both ways, in cells).
-The floor is the dataset's own 8³ grid of the exact field (256 levels): a perfect player.
+For reference, the dataset's own 8³ grid (the exact field sampled at the vertices, 256
+levels): what the model was trained to imitate. It is not a floor: fitted values place
+the trilinear surface about 3× nearer.
 The baseline is the project's grid fit (`code/grid`, scalar 8³, chamfer method, positions
 only, ray-vote inside/outside) of the same cloud in the same box.
 
@@ -1374,7 +1382,7 @@ for the model, the first 100 for the grid fit; valid = watertight and one piece:
 * **Speed**: the model plays 200 shapes in 40-100 s (0.2-0.5 s each, batched, no cache),
   the grid fit takes 5-20 s per shape.
 
-Next: train on better grids (values fitted to the exact surface, which also lowers the
-model's floor from 0.14 to about 0.05 cells); longer training (the loss was still
+Next: train on better grids (values fitted to the exact surface: 0.05 cells off instead
+of the sampled grids' 0.14; `fitted.py --pilot` tried it on 300 shapes); longer training (the loss was still
 falling); and the model's grid as the start of the grid fit (its topology from few
 points, the fit's accuracy).

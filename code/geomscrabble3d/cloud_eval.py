@@ -8,8 +8,9 @@ and a single point, which tells the model almost nothing: what the cloud is wort
 the model builds the 8^3 grid from the densest cell of the cloud (the most likely level
 for each value), and the surface is compared with the exact one (a 32^3 mesh of the
 shape's field): RMS and mean distance both ways, in cells, from 4000 points on each
-surface. The floor is the dataset's own 8^3 grid of the shape (the exact field sampled at
-the vertices, 256 levels): what a perfect player of the game would reach.
+surface. For reference, the dataset's own 8^3 grid of the shape (the exact field sampled
+at the vertices, 256 levels): what the model was trained to imitate. It is not a floor:
+sampled values place the trilinear surface worse than fitted ones (see fitted.py).
 
 The baseline is the cubespline grid fit (code/grid, scalar 8^3, chamfer method, positions
 only) of the same cloud in the same box: the same kind of grid, fitted by optimization
@@ -187,7 +188,7 @@ def summarize(rows: list[dict]) -> dict:
 
 
 def figure(path, rows: list, dims: int):
-    """Per shape: the cloud, the model's surface, the grid fit's, the 8^3 floor."""
+    """Per shape: the cloud, the model's surface, the grid fit's, the sampled 8^3 grid."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -270,8 +271,9 @@ def main(argv=None):
                      f"grid fit {b['rms_median']:.3f} (90 % {b['rms_p90']:.3f}, over 0.25: {b['rms_over_0.25']:.0%}, "
                      f"valid {b['valid']:.0%}, {b['seconds_median']:.0f} s), model better on {sm['model_better']:.0%}")
         print(line, flush=True)
-    f = rep["floor"]
-    print(f"floor (the 8^3 grid of the exact field, 256 levels): RMS median {f['rms_median']:.3f} cells")
+    f = rep["floor"]                                   # key kept for older results; it is the sampled grid, not a floor
+    print(f"the sampled 8^3 grid (the exact field at the vertices, 256 levels; what the model imitates): "
+          f"RMS median {f['rms_median']:.3f} cells")
 
     rows = []
     for i in range(min(4, args.shapes)):
@@ -283,7 +285,7 @@ def main(argv=None):
         r = base.get(f"{i}|256 points")
         if r is not None and r["G"] is not None:
             row.append(("grid fit, 256 points", ("grid", np.array(r["G"]))))
-        row.append(("8³ floor (exact field)", ("grid", B.Game.replay(D.game(val, i)).grid_values())))
+        row.append(("sampled 8³ grid", ("grid", B.Game.replay(D.game(val, i)).grid_values())))
         rows.append(row)
     figure(out / "examples.png", rows, dims)
     rep["seconds"] = time.time() - t0

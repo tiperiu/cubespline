@@ -15,7 +15,7 @@ read the relevant section before changing a part of the code.
   one cube at a time by a small transformer: `board.py` the game, `tokens.py` levels and tokens,
   `model.py` the transformer, `play.py` the model playing, `shapes.py` random shapes (rotated,
   shifted), `data.py` datasets, `train.py`, `evaluate.py`, `generation.py` the generation report, `clouds.py` +
-  `cloud_eval.py` from point clouds;
+  `cloud_eval.py` from point clouds; `fitted.py` training grids fitted, not sampled (pilot);
   README "GeomScrabble3D"),
   `cubefit/` (the application, own README: OBJ soups / clouds -> field `.field.npz` + mesh, `fit.py` command line,
   `viewer.py` Polyscope viewer of the whole grid, test inputs in `cubefit/data`, results in `cubefit/results`
@@ -139,7 +139,9 @@ read the relevant section before changing a part of the code.
 - GeomScrabble3D from point clouds (`cloud8`): 0.19 cells from the exact surface, about the 0.14 of the grids it is
   trained on (the field sampled at the vertices); the grid fit of the same cloud is 0.05-0.08 with >= 256 clean
   points. The model wins only on sparse clouds (64 points: nearer on 60 %, valid 98 % against 76 %). Training
-  targets fitted to the surface would lower its floor (README "From point clouds").
+  grids fitted to the surface (`fitted.py`, pilot: 0.05 cells against the sampled grids' 0.14) are the next step
+  (README "From point clouds"). Corner values have no meaning of their own (Tiberiu, 2026-12-16): never describe
+  them as distances or a sampled grid as the true grid or a floor; the scale of G is only a choice of units.
 - The keep rule counts pieces at depth 2, the final report at depth 3; small pieces
   can show only at depth 3.
 - GRPO steps far outside the PPO trust region: approximate KL 0.3-0.5 after one
