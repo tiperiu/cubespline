@@ -19,7 +19,10 @@ read the relevant section before changing a part of the code.
   README "GeomScrabble3D"),
   `cubefit/` (the application, own README: OBJ soups / clouds -> field `.field.npz` + mesh, `fit.py` command line,
   `viewer.py` Polyscope viewer of the whole grid, test inputs in `cubefit/data`, results in `cubefit/results`
-  (git-ignored); it imports `code/grid` and `code/grid_normals`, never copies them),
+  (git-ignored); `sweep.py` runs fit.py over combinations of options (own processes, time limits) and
+  `sweep_page.py` measures them against the true shape and builds one HTML page (sweeps in
+  `data/cubefit_sweep/<input>/`, page `<input>_sweep.html`); it imports `code/grid` and `code/grid_normals`,
+  never copies them),
   `code/visualization` (Polyscope viewers, `grid_overview.py` renders images without a
   window), `code/compress` (grid fits as short videos through ffmpeg, README "Grids as
   video"), `code/tests`. Not `code/compression`: Python 3.14 has a standard-library
@@ -30,7 +33,7 @@ read the relevant section before changing a part of the code.
   Each script puts `code/` on `sys.path` itself; modules import as packages
   (`from core.cube import Cube`, `from grid.grid import Grid`).
 - Tests: `python -m pytest code/tests -q` (115 tests, about 1 min); `python -m pytest cubefit/tests -q` (cubefit,
-  about 3 min);
+  26 tests, about 5 min);
   `python code/tests/test_grid.py` for the grid only (about 30 s).
 - Python: use `.venv/bin/python` (or activate `.venv`); the `python` on PATH is miniconda
   without torch.
@@ -108,7 +111,19 @@ read the relevant section before changing a part of the code.
   orientation) or point clouds; several files are one shape; normals, where a method uses them, are estimated
   (triangle plane / PCA) and oriented by the inside test; the fit is a best fit (the signed-distance estimate is
   only stage 1's first guess); the closed field is always saved, `--trim` only opens the mesh over gaps;
-  `--hierarchical` (default from 64^3) refines the field exactly between levels.
+  `--hierarchical` (default from 64^3) refines the field exactly between levels. Soups' inside test (Tiberiu's
+  idea, 2026-12-16: sample the soup with very many points, so triangles and their normals stop mattering):
+  a flood fill with a thin shell (millions of points, 512 voxels, radius 1.5 voxels, `inside.ThinFlood`);
+  walls inside overlapping parts are the points with no outside within reach (no normals); if the fill
+  leaks (holes), `auto` falls back to winding (several files) or rays. On the rover (83 overlapping closed
+  parts in one file) rays were 21 % wrong near the surface, the thin flood 2 %. Keep rule in cubefit
+  (Tiberiu, 2026-12-16, "try it"): `--keep-pieces off-input` counts only pieces a median of >= 0.5 cells
+  off the input (also inside the chamfer steps, through `chamfer_refine(check=...)`, added to both grid
+  packages) and removes specks under a cell (`--speck-cells`); an option only: made the default on 2026-12-17,
+  then back to `all` the same day (Tiberiu: "keep the old rule") because it kept a pocket of empty space inside
+  the solid near the input (two overlapping boxes, test). On the
+  rover at 64^3 the old rule rejected a Sampson stage of 3.8e-3 (27 pieces: the floating antenna, a broken
+  thin rod, specks where parts meet; no bubble) and kept 2.1e-2.
 - GRPO: the importance ratio is capped at 3 (`GRPOPolicy.DUAL_CLIP`, dual-clip PPO).
   The log-ratio is a sum over all the numbers; uncapped, `exp` overflowed on warp 16^3
   grids (NaN) and single samples dominated the gradient (README, "The ratio cap").

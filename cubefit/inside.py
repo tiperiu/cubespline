@@ -8,8 +8,17 @@ Methods (--inside):
            the shell is inside when most rays from it cross the shell an odd number of
            times. A gap misleads only the rays through it. Overlapping closed parts
            (several files, one shape) read as outside where they overlap.
-  flood    the same shell, then a flood fill from the border: exact for a closed shell,
-           but a gap wider than the shell lets the outside in.
+  flood    the same shell, then a flood fill from the border: whatever the fill does not
+           reach is inside. Exact for a closed shell, also where closed parts overlap (the
+           walls inside an overlap are behind the outer walls), with no normals and no
+           orientation; but a gap wider than the shell lets the outside in.
+           For a soup the shell is made thin: millions of points sampled on the triangles
+           (about 4 per voxel face), 512 voxels per axis, shell radius 1.5 voxels (the
+           voxel is the limit, not the points). Thin gaps between parts stay open and thin
+           parts keep an inside.
+           visible(io, X): points with the outside region within reach (the shell radius
+           and a voxel) are on the surface of the solid; points on walls inside the shape
+           (where parts overlap) have none, and --drop-internal drops them, with no normals.
   winding  the generalised winding number (Jacobson et al. 2013): the solid angle of the
            triangles seen from the point, over 4 pi; inside where it is above 1/2. It
            copes with large gaps and with overlapping parts (inside counts as > 1/2), but
@@ -20,7 +29,12 @@ Methods (--inside):
            Computed on a voxel grid (up to --winding-voxels per axis, on the GPU if there
            is one) and exactly at query points within a voxel of the input.
 
-All three give field(X) (phi, > 0 outside) and label(X) (+1 outside, -1 inside).
+auto: a soup gets the thin-shell flood; if the fill leaks (more than a tenth of the surface
+has no inside next to it: the soup has holes), the winding number for several files, else
+rays. A point cloud gets rays.
+
+All three give field(X) (phi, > 0 outside) and label(X) (+1 outside, -1 inside), and
+.method (the test used).
 """
 
 from __future__ import annotations
@@ -36,6 +50,10 @@ from grid.inside_outside import InsideOutside
 
 INSIDE_METHODS = ("rays", "flood", "winding")
 DEFAULT_RADIUS = {"rays": 3.0, "flood": 5.0}          # shell radius in point spacings (as code/grid)
+SOUP_FLOOD_VOXELS = 512                               # soups: the thin-shell flood
+SOUP_FLOOD_RADIUS = 3.0                               # point spacings; the shell is at least 1.5 voxels
+SOUP_FLOOD_POINTS = 10_000_000                        # at most this many points for its shell
+CLOSED_ENOUGH = 0.9                                   # auto: the fill leaked if less of the surface has an inside
 
 
 def _device():
@@ -143,34 +161,114 @@ class Winding:
 
 def shell_cloud(shape: S.Shape, cloud: np.ndarray, voxel: float, seed: int, limit: int = 2_000_000) -> np.ndarray:
     """Points for the ray / flood shell: a point cloud's own points; for a soup, samples
-    about half a voxel apart, so that the shell has no holes the soup does not have."""
+    about half a voxel apart (several per voxel face), so that the shell has no holes the
+    soup does not have."""
     if shape.kind == "points":
         return shape.V
     n = int(min(limit, max(len(cloud), 1.3 * shape.area() / (voxel / 2) ** 2)))
     return S.sample_soup(shape, n, seed + 11)[0]
 
 
+class ThinFlood(InsideOutside):
+    """The flood test with a shell made from voxels, for a soup's millions of points: the
+    voxels holding a point, grown by the shell radius (all voxels whose centre is within r
+    of such a voxel's centre). The same shell as InsideOutside's (voxel centres within r of
+    a point) to within half a voxel, in seconds instead of minutes."""
+
+    def _shell(self, P) -> np.ndarray:
+        from grid.inside_outside import shift
+        occ = np.zeros(self.n, bool)
+        for i in range(0, len(P), 1_000_000):
+            idx = np.clip(np.round((P[i:i + 1_000_000] - self.lo) / self.v).astype(np.int64), 0, np.array(self.n) - 1)
+            occ[idx[:, 0], idx[:, 1], idx[:, 2]] = True
+        k = int(np.floor(self.r / self.v))
+        shell = occ.copy()
+        for o in np.ndindex(2 * k + 1, 2 * k + 1, 2 * k + 1):
+            d = tuple(c - k for c in o)
+            if any(d) and np.linalg.norm(d) * self.v <= self.r:
+                shell |= shift(occ, d)
+        return shell
+
+    def describe(self) -> str:
+        return (f"inside/outside: flood fill from the border, thin shell: voxels {self.v:.4g} "
+                f"({'x'.join(map(str, self.n))}), shell radius {self.r:.4g} ({self.r / self.v:.1f} voxels)")
+
+
+def _reach(mask: np.ndarray, steps: int) -> np.ndarray:
+    from grid.inside_outside import dilate6
+    for _ in range(steps):
+        mask = dilate6(mask)
+    return mask
+
+
+def _voxel_of(io, X) -> np.ndarray:
+    idx = np.round((np.asarray(X, float) - io.lo) / io.v).astype(np.int64)
+    return np.clip(idx, 0, np.array(io.n) - 1)
+
+
+def visible(io, X) -> np.ndarray:
+    """For a flood test: True where the outside region (phi > 0: the voxels the fill reached
+    and the outer half of the shell) is within reach, the shell radius and a voxel. A point
+    on the surface of the solid has it; a point on a wall inside the solid (where parts
+    overlap) has inside all around."""
+    if getattr(io, "_reach_out", None) is None:
+        io._reach_out = _reach(io.phi.numpy() > 0, int(np.ceil(io.r / io.v)) + 1)
+    i = _voxel_of(io, X)
+    return io._reach_out[i[:, 0], i[:, 1], i[:, 2]]
+
+
+def closed_fraction(io, X) -> float:
+    """For a flood test: the share of the points X with the inside region within reach. A
+    closed surface has inside next to every point; where the fill leaked through a hole the
+    inside is gone, and so is the share."""
+    if io.inside_voxels == 0:
+        return 0.0
+    near_in = _reach(io.phi.numpy() < 0, int(np.ceil(io.r / io.v)) + 1)
+    i = _voxel_of(io, X)
+    return float(near_in[i[:, 0], i[:, 1], i[:, 2]].mean())
+
+
 def build_inside(shape: S.Shape, cloud: np.ndarray, grid, method: str = "rays", radius: float | None = None,
                  close_gaps: float = 0.0, max_voxels: int | None = None, winding_orientation: str = "estimated",
                  winding_voxels: int = 96, seed: int = 0, log=print):
     """The inside/outside test of the shape over the grid's domain (see the module
-    docstring). radius: shell radius in point spacings (None: 3 rays, 5 flood; for the
-    winding number the ray test it orients the triangles with); close_gaps: at least
-    this many cells of the grid are bridged by the shell."""
+    docstring). radius: shell radius in point spacings (None: 3 rays, 5 flood, 3 for a
+    soup's thin-shell flood, and at least 1.5 voxels; for the winding number the ray test
+    it orients the triangles with); close_gaps: at least this many cells of the grid are
+    bridged by the shell."""
+    if method == "auto":
+        if shape.kind == "soup":
+            io = build_inside(shape, cloud, grid, "flood", radius, close_gaps, max_voxels, winding_orientation,
+                              winding_voxels, seed, lambda m: None if m.startswith("  warning") else log(m))
+            if io.closed >= CLOSED_ENOUGH:
+                return io
+            other = "winding" if len(shape.sources) > 1 else "rays"
+            log(f"  the fill leaked (holes in the soup?): using {other}")
+            method = other
+        else:
+            method = "rays"
     if method not in INSIDE_METHODS:
-        raise ValueError(f"inside/outside method '{method}': use one of {', '.join(INSIDE_METHODS)}")
+        raise ValueError(f"inside/outside method '{method}': use one of {', '.join(INSIDE_METHODS + ('auto',))}")
     base = "rays" if method == "winding" else method
+    thin = method == "flood" and shape.kind == "soup"            # the thin-shell flood of a soup
     lo = np.minimum(shape.lo, grid.lo_np)
     hi = np.maximum(shape.hi, grid.hi_np)
-    max_voxels = max_voxels or max(192, 2 * max(grid.dims))
+    max_voxels = max_voxels or (max(SOUP_FLOOD_VOXELS, 2 * max(grid.dims)) if thin else max(192, 2 * max(grid.dims)))
     voxel = float((hi - lo).max()) / max_voxels
-    P = shell_cloud(shape, cloud, voxel, seed)
-    sp = S.spacing(P)
-    r = DEFAULT_RADIUS[base] if radius is None else float(radius)
+    P = shell_cloud(shape, cloud, voxel, seed, SOUP_FLOOD_POINTS if thin else 2_000_000)
+    # random points on a surface: the median distance to the nearest is sqrt(ln 2 area / (pi n))
+    sp = math.sqrt(math.log(2) * shape.area() / (math.pi * len(P))) if thin else S.spacing(P)
+    r = (SOUP_FLOOD_RADIUS if thin else DEFAULT_RADIUS[base]) if radius is None else float(radius)
     if close_gaps:
         r = max(r, close_gaps * grid.h / 2 / sp)
-    io = InsideOutside(P, sp, base, r, grid.lo_np, grid.hi_np, max_voxels=max_voxels)
-    log(f"  {io.describe()}")
+    io = (ThinFlood if thin else InsideOutside)(P, sp, base, r, grid.lo_np, grid.hi_np, max_voxels=max_voxels)
+    log(f"  {io.describe()}" + (f", {len(P)} points" if shape.kind == "soup" else ""))
+    if thin:
+        io.closed = closed_fraction(io, cloud[:20000])
+        log(f"  {io.closed:.1%} of the surface has an inside next to it")
+        if io.closed < CLOSED_ENOUGH and io.inside_voxels:
+            log(f"  warning: the fill leaked in places (holes in the soup?): --close-gaps N bridges N cells, "
+                f"or try --inside winding")
     if io.inside_voxels == 0 and method != "winding":
         log(f"  warning: the {base} test found no inside: the input may have gaps wider than the shell "
             f"(--close-gaps N bridges N cells) or be open; or try --inside winding")
@@ -201,7 +299,9 @@ def build_inside(shape: S.Shape, cloud: np.ndarray, grid, method: str = "rays", 
             T[flip] = T[flip][:, [0, 2, 1]]
             log(f"  triangles turned to face out by the ray test{' of each file' if len(parts) > 1 else ''}: "
                 f"{flip.mean():.1%} flipped, {decided:.1%} decided directly")
-        return Winding(lo, hi, P, winding_voxels, tris=T, log=log)
+        w = Winding(lo, hi, P, winding_voxels, tris=T, log=log)
+        w.method = "winding"
+        return w
     Pc = cloud
     N, frac = S.orient_normals(Pc, S.pca_normals(Pc), io, step=io.v)
     sp_c = S.spacing(Pc)
@@ -209,4 +309,6 @@ def build_inside(shape: S.Shape, cloud: np.ndarray, grid, method: str = "rays", 
     log(f"  point normals oriented by the ray test ({frac:.1%} decided directly)")
     deep = np.argwhere(io.phi.numpy() < -2 * io.v)
     deep = io.lo + deep[np.random.default_rng(seed).permutation(len(deep))[:2000]] * io.v
-    return Winding(lo, hi, Pc, winding_voxels, P=Pc, N=N, area=area, calibrate_at=deep, log=log)
+    w = Winding(lo, hi, Pc, winding_voxels, P=Pc, N=N, area=area, calibrate_at=deep, log=log)
+    w.method = "winding"
+    return w

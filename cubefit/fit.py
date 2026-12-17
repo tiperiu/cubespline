@@ -43,11 +43,12 @@ HELP = {
     "fit_points": "points the stages fit (default: 16 per surface cell, 4000-300000)",
     "cloud_points": "points distances are measured to (default: 32 per surface cell, 30000-400000)",
     "normal_k": "point clouds: neighbours for the PCA normals",
-    "drop_internal": "drop points with inside on both sides (default: on with several files)",
-    "inside": "auto (winding for several soup files, else rays) | rays | flood | winding",
-    "inside_radius": "shell radius in point spacings (default 3 rays, 5 flood)",
+    "drop_internal": "drop points on walls inside the shape (default: on with a soup's flood test or several files)",
+    "inside": "auto (soups: thin-shell flood; if it leaks, winding for several files, else rays; clouds: rays) "
+              "| rays | flood | winding",
+    "inside_radius": "shell radius in point spacings (default 3 rays, 5 flood, 3 a soup's flood; at least 1.5 voxels)",
     "close_gaps": "the shell bridges gaps of this many cells",
-    "inside_voxels": "voxels per axis of the ray/flood test (default max(192, 2 res))",
+    "inside_voxels": "voxels per axis of the ray/flood test (default max(192, 2 res); a soup's flood max(512, 2 res))",
     "winding_orientation": "estimated (turn triangles to face out by the ray test) | file",
     "winding_voxels": "voxels per axis of the winding number lattice",
     "anchor_weights": "stage 1: pulls towards the signed distance estimate (one fit each, the best kept)",
@@ -60,6 +61,8 @@ HELP = {
     "shell_points": "labelled points 0.25-1.5 cells off the input (default: as many as fit points)",
     "disp_penalty": "warp: lambda mean(D^2)",
     "bubble_cells": "after stage 2: remove surface pieces whose median distance to the input is above this (cells; 0 off)",
+    "speck_cells": "after stages 2 and 3: remove surface pieces smaller than this across (cells; 0 off; default 1 with --keep-pieces off-input, else 0)",
+    "keep_pieces": "the pieces the keep rule counts: all (every piece, as code/grid) or off-input (only pieces a median of half a cell or more off the input)",
     "iters": "stage 3: Adam steps at the finest level",
     "level_iters": "stage 3: Adam steps at coarser levels",
     "lr": "stage 3: learning rate", "lr_final": "stage 3: final learning rate (cosine)",
@@ -77,6 +80,7 @@ HELP = {
 
 
 CHOICES = {"res": list(PL.RESOLUTIONS), "model": ["scalar", "warp"], "method": list(PL.METHODS),
+           "keep_pieces": ["off-input", "all"],
            "inside": ["auto", "rays", "flood", "winding"], "as_kind": ["auto", "soup", "points"],
            "normal_labels": ["inside", "tangent"], "winding_orientation": ["estimated", "file"]}
 

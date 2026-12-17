@@ -21,6 +21,7 @@ The fitting is the project's own code in `../code`, imported, not copied:
 - [The viewer](#the-viewer)
 - [Test data](#test-data)
 - [Results and times](#results-and-times)
+- [Parameter sweeps](#parameter-sweeps)
 - [Tests](#tests)
 - [Files](#files)
 - [Limits](#limits)
@@ -63,7 +64,10 @@ python cubefit/viewer.py --folder ~/models                             # inputs 
   - Which way it points comes from the inside/outside test (`shapes.orient_normals`). The test field is compared a small step to each side; where both sides agree (a part thinner than two steps), the nearest decided points vote.
   - The flipped-third sphere soup gets 99.5 % of its normals pointing out (test).
 - **Distances:** distances to a soup are exact, measured to its triangles (`pipeline.SoupDistance`), not to sample points, so the error of a soup fit has no sampling floor. Distances to a point cloud are to the nearest point, as in `code/grid`; that measure has a floor, `rms_floor` in the report.
-- **Internal walls:** a point with the inside on both of its sides is not on the shape's surface, for example where parts overlap. `--drop-internal` removes such points; it is on by default with several files.
+- **Internal walls:** where closed parts overlap, the walls inside the overlap are not on the shape's surface. `--drop-internal` removes their points, and then the distances to a soup go only to the triangles of the points kept.
+  - With the flood test (the default for a soup): a point with no outside region within reach (the shell radius and a voxel) is on a wall inside. No normals are needed.
+  - With the other tests: a point with the inside on both of its sides, a small step along its estimated normal each way.
+  - It is on by default with a soup's flood test and with several files.
 
 ## Inside and outside, and gaps
 
@@ -72,14 +76,34 @@ Every method needs to know what is inside: an isosurface is always closed inside
 | `--inside` | how | gaps | overlapping parts |
 |---|---|---|---|
 | `rays` | the project's 26-ray parity vote on a voxel shell around the points (`code/grid/inside_outside.py`) | a gap misleads only the rays through it | read as outside where they overlap |
-| `flood` | the same shell, flood fill from the border | the outside leaks through any gap wider than the shell | fine |
+| `flood` | the same shell, flood fill from the border: what the fill does not reach is inside. For a soup the shell is thin (below) | the outside leaks through any gap wider than the shell | fine: the walls inside an overlap are behind the outer walls |
 | `winding` | generalised winding number of the triangles (Jacobson et al. 2013); for clouds, of oriented points with an area each (Barill et al. 2018) | closes large gaps | fine (inside counts as > 1/2) |
 
-The default, `auto`, is `winding` for a soup in several files (files often overlap) and `rays` otherwise.
+The default, `auto`:
+- a soup gets the thin-shell flood;
+- if the fill leaks (less than 90 % of the surface has an inside next to it, so the soup has holes), it takes `winding` for several files and `rays` for one;
+- a point cloud gets `rays`.
+
+**The thin-shell flood of a soup.** A soup can be sampled as densely as wanted, so its shell can be as thin as the voxels allow:
+- millions of points on the triangles (about 4 per voxel face, at most 10 million);
+- 512 voxels per axis (`--inside-voxels`), shell radius 1.5 voxels;
+- the shell is built from the voxels that hold a point, grown by the radius (`inside.ThinFlood`), in about 15 s for the rover.
+
+Thin gaps between parts then stay open, and thin parts keep an inside. It needs no normals and no orientation, and it handles parts that overlap in one file. `rover.obj` (83 closed parts in one file, many overlapping), against its exact inside (the union of the parts by their winding numbers):
+
+| test | volume on the wrong side | points 0.01-0.08 off the surface on the wrong side | time |
+|---|---|---|---|
+| `rays` | 4.0 % | 21 % | 11 s |
+| `winding` (orientation from the ray test) | 7.1 % | 26 % | 60 s |
+| `flood`, thick shell (192 voxels, radius 5 point spacings: the old flood) | 0.77 % | 7.1 % | 13 s |
+| `flood`, thin shell (the default) | 0.28 % | 2.2 % | 15 s |
+| `winding --winding-orientation file` | 0 % | 0 % | 60 s |
+
+Of the rover's surface, 48.6 % is walls inside other parts; the thin flood drops 43.7 %. The rest are walls within about a voxel of the outside surface.
 
 - **How winding gets oriented triangles:** the winding number needs every triangle facing out. A soup's triangles are first turned out by the ray test, at their centres. With several files, each file is turned out by a ray test of that file alone: the ray test of the whole reads the overlap as outside and would turn the walls inside it the wrong way. The windings of the files then add up. With `--winding-orientation file`, the file's orientation is used instead.
 - **Where it is computed:** on a lattice of up to `--winding-voxels` (default 96) per axis, using the GPU if there is one, and exactly at points within a voxel of the input.
-- **`--close-gaps N`:** widens the ray and flood shell so it bridges gaps up to N cells wide.
+- **`--close-gaps N`:** widens the ray and flood shell so it bridges gaps up to N cells wide. With a thin flood that leaks in a few places, this is the fix.
 
 **Open or gappy models: `--trim D`.** The field and its mesh are always closed. `--trim D` removes the mesh triangles farther than D cells from the input, which are the surface the fit had to invent over gaps.
 - The saved mesh is then open.
@@ -113,6 +137,21 @@ The default, `auto`, is `winding` for a soup in several files (files often overl
 - A piece the inside test agrees with (a real separate part) stays.
 - On the bunny at 32³ this turned a rejected stage 2 (2 pieces) into a kept one: 3.9e-3, against 10.1e-3 before the stage.
 
+**Which pieces the keep rule counts (`--keep-pieces all | off-input`, default `all`):** with `all`, every surface piece counts, as in `code/grid`: a stage that adds any piece is rejected. On the rover at 64³ that threw away the best result of the fit.
+- **What happened:** the Sampson stage reached 3.8e-3 against the true rover (scalar; warp 3.4e-3). It was rejected for its 27 pieces (warp 14), and the kept fit ended at 2.1e-2 (warp 6.6e-3).
+- **What the pieces were:**
+  - the antenna that really floats above the body;
+  - two fragments of the other antenna, a rod thinner than a cell;
+  - specks of 8-32 triangles under a cell across, most within half a cell of the true surface, where parts meet: tiny pockets of empty space in the solid, or of solid in empty space.
+  - None was a bubble away from the input.
+- **`off-input`:** only pieces whose triangles are a median of at least half a cell (`ON_INPUT`) from the input count, also inside the chamfer steps (`chamfer_refine(check=...)`). A separate part, a thin part that broke off or a speck on a wall no longer blocks a stage.
+- **Specks (`--speck-cells`, 1 with `off-input`, else 0):** pieces less than this many cells across are removed after stage 2, as bubbles are: their cells' corners take the inside test's side; a piece the inside test agrees with stays.
+  - After the chamfer steps they are removed again; that result is kept only if it adds no piece off the input and raises the RMS by under 1 %.
+  - The chamfer steps can leave specks: on the rover's warp 64³ fit, 19 specks of 8-16 triangles (removing them cost 7.6 %, so they stayed). They are under half a cell across and on the surface.
+- **What it gives up:** a wrong piece lying on the input no longer blocks a stage, for example a thin part breaking into fragments; only the RMS guards against that.
+- **Why it is not the default:** on two overlapping boxes (a test) it kept a pocket of empty space inside the solid, 72 triangles 1.4 cells across, where one box's buried wall meets the other, a median of 0.46 cells from the input. RMS 4.8e-3 with the pocket, 5.6e-3 with `all` and one piece.
+- **Results:** see [Results and times](#results-and-times).
+
 Each level only fixes what the coarser grid could not show. The fit points, labelled points and samples per step are sized for each level.
 
 Without levels, 64³ and 128³ fit directly. The start then needs every vertex's distance to the input (2.1 million vertices at 128³), which is slow.
@@ -138,10 +177,11 @@ Every option of `pipeline.FitOptions` is a command-line flag (`--name-with-dashe
 |---|---|
 | grid | `--res 32`, `--model scalar`, `--margin 1`, `--hierarchical` (from 64), `--start-res 16` |
 | method | `--method chamfer`, `--normals` (off), `--normal-labels inside` |
-| points | `--fit-points`: 16 per surface cell (4000-300000), per level; `--cloud-points`: 32 per surface cell (30000-400000); `--normal-k 16`; `--drop-internal` (several files) |
-| inside | `--inside auto`, `--inside-radius` (3 rays, 5 flood point spacings), `--close-gaps 0`, `--inside-voxels` (max(192, 2 res)), `--winding-orientation estimated`, `--winding-voxels 96` |
+| points | `--fit-points`: 16 per surface cell (4000-300000), per level; `--cloud-points`: 32 per surface cell (30000-400000); `--normal-k 16`; `--drop-internal` (a soup's flood test, several files) |
+| inside | `--inside auto`, `--inside-radius` (3 rays, 5 flood point spacings; a soup's flood 3, and at least 1.5 voxels), `--close-gaps 0`, `--inside-voxels` (max(192, 2 res); a soup's flood max(512, 2 res)), `--winding-orientation estimated`, `--winding-voxels 96` |
 | stage 1 | `--anchor-weights 0.03 0.3` (one fit each, the best kept), `--smooth-weight 0.01`, `--off-weight 1`, `--normal-weight 1`, `--closed-iters 300` |
-| stage 2 | `--sampson-iters 100`, `--shell-weight 0.01`, `--shell-points` (as fit points, at least 6000), `--disp-penalty 0.001`, `--bubble-cells 1` |
+| stage 2 | `--sampson-iters 100`, `--shell-weight 0.01`, `--shell-points` (as fit points, at least 6000), `--disp-penalty 0.001`, `--bubble-cells 1`, `--speck-cells` (1 with `--keep-pieces off-input`, else 0) |
+| keep rule | `--keep-pieces all` (every piece counts, as `code/grid`; `off-input`: only pieces off the input) |
 | stage 3 | `--iters 300` (finest level), `--level-iters 150` (coarser levels), `--lr 0.001`, `--lr-final 1e-5`, `--samples` (a quarter of the surface cells, 3000-4000), `--check-every 10`, `--fit-depth` (2 up to 32³, else 1) |
 | classification | `--class-iters 400`, `--class-level-iters 200`, `--class-lr` (0.05 logistic, 0.01 ES), `--batch 4000`, `--band 0.1`, `--uniform 0.25`, `--tau 0.02`, `--weight-decay 0.001`, `--pop 32`, `--sigma 0.1`, `--group 32`, `--grpo-epochs 4`, `--clip 0.2`, `--kl-coef 0`, `--ref-every 10`, `--grpo-sigma 0.2`, `--grpo-lr 0.01`, `--chamfer-after 300`, `--class-max-res 32` |
 | output | `--mesh-depth` (2 up to 32³, else 1), `--trim 0`, `--eval-points 20000`, `--seed 0` |
@@ -205,7 +245,9 @@ Every option of `pipeline.FitOptions` is a command-line flag (`--name-with-dashe
 | `torus_soup.obj` | torus, radii 1 and 0.4 | `--model warp` |
 | `open_sphere_soup.obj` | sphere with a cap cut away (a hole 1.2 wide) | `--inside winding --trim 1.5` |
 | `two_parts/` | a box and a torus, apart | one shape of two pieces |
-| `dumbbell/` | two spheres and a bar that overlap | the default (`auto`: winding, as several files); internal walls dropped |
+| `dumbbell/` | two spheres and a bar that overlap | the default (`auto`: the thin flood); internal walls dropped |
+| `rover.obj` | a rover made in Blender: 83 closed parts in one file, many overlapping; antennas 0.05 and wheel caps 0.04 thin in a size of 3.4 | the default; `--res 64` or more for the thin parts |
+| `kayak.obj` | a kayak made in Blender | |
 | `torus_cloud.obj` | 3000 points, noise 0.005, no faces | `--normals` |
 | `bunny_soup.obj` | Stanford bunny (Stanford 3D Scanning Repository), decimated to 8000 triangles | `--res 128` |
 
@@ -221,7 +263,7 @@ Measured on 2026-12-16 on an Apple M-series Mac (10 cores, 64 GB), scalar grid, 
 |---|---|---|---|---|---|---|---|
 | `sphere_soup.obj` | 16³ | 1.03e-3 (0.007 cells) | | | 1, watertight | | 55 s |
 | `torus_soup.obj` | 16³ warp | 1.42e-3 (0.007 cells) | | | 1 | | 87 s |
-| `dumbbell/` (3 files) | 32³ | 1.50e-3 (0.014 cells) | | | 1, watertight | 42 080 (2) | 119 s |
+| `dumbbell/` (3 files) | 32³ | 1.64e-3 (0.015 cells) | | | 1, watertight | | 68 s (thin flood; winding: 1.50e-3, 119 s) |
 | `bunny_soup.obj` | 32³ | 4.25e-3 (0.064 cells) | 2.28e-3 (0.034 cells) | 0.106 | 1, watertight | 100 384 (2) | 134 s |
 | `bunny_soup.obj` | 32³, 16 → 32 | 4.33e-3 (0.061 cells) | 2.20e-3 (0.031 cells) | 0.103 | 1, watertight | 87 204 (2) | 139 s |
 | `bunny_soup.obj` | 64³, 16 → 64 | 4.43e-3 (0.124 cells) | 0.84e-3 (0.024 cells) | 0.106 | 1, watertight | 87 548 (1) | 148 s |
@@ -245,25 +287,85 @@ Measured on 2026-12-16 on an Apple M-series Mac (10 cores, 64 GB), scalar grid, 
 **Not measured yet:**
 - the open sphere with `--inside winding --trim 1.5`;
 - the torus cloud with `--normals`;
-- the other methods (logistic, ES, GRPO) on these inputs.
+- the other methods (logistic, ES, GRPO) on these inputs (on the rover: below).
 
 The sphere and torus rows are from before the bubble removal and the per-level scaling. Neither applies to a single-level fit that keeps its stages.
 
+**The new keep rule on the test inputs.** All eight (bunny, dumbbell, kayak, open sphere, sphere, torus cloud and soup, two parts), refitted with `--keep-pieces off-input`, have the same RMS as before. The bunny gained one 8-triangle speck; that refit ran before the specks were also removed after the chamfer steps.
+
+**The rover** (`rover.obj`: 83 overlapping closed parts, 32 988 triangles, half of its surface walls inside other parts; one antenna floats above the body, so the true shape has 2 pieces). A sweep of 42 runs (`sweep.py`, page `data/cubefit_sweep/rover/rover_sweep.html`), measured against the true shape, the union of the parts. The sweep ran with the default keep rule (`--keep-pieces all`); RMS both ways, no normals:
+
+| inside test | model | 16³ | 32³ | 64³ (16 → 64) |
+|---|---|---|---|---|
+| flood (the default) | scalar | 2.5e-2 | 7.8e-3 | 2.1e-2 |
+| flood | warp | 9.4e-3 | 3.9e-3 (16 min) | 6.6e-3 (57 min) |
+| winding, the file's orientation | scalar | 2.6e-2 | 8.1e-3 | 1.9e-2 |
+| winding, the file's orientation | warp | 1.9e-2 | 4.7e-3 | 2.7e-3 (58 min) |
+| rays, walls kept | scalar | 6.8e-2 | 5.9e-2 | 6.6e-2 |
+| rays, walls kept | warp | 6.7e-2 | 5.8e-2 | 6.4e-2 |
+
+- **The inside test matters most.**
+  - Rays are 7-15 times worse: up to a third of their surface is extra (walls inside the parts), and 5-8 % of the volume is on the wrong side.
+  - The thin flood matches the winding test with the file's orientation, without trusting the file.
+- **Estimated normals** made things 1.6-2.3 times worse at 32³, with 21-29 pieces.
+- **Warp** is about twice as good as scalar.
+- **With the default rule 64³ was worse than 32³:** the Sampson stage was rejected for pieces on the input.
+- **With `--keep-pieces off-input` (flood, 64³):** scalar 3.8e-3 (default rule 2.1e-2), the floating antenna separate; warp 3.0e-3 (default 6.6e-3), with 19 specks.
+- **Other methods** (flood, scalar, 32³): logistic 8.4e-3 with 72 pieces; ES 2.8e-2 and GRPO 2.9e-2.
+- **Times:** 16³ 2-7 min, 32³ 8-31 min, 64³ 11-76 min, with 4-7 fits sharing the 10 cores.
+
+## Parameter sweeps
+
+`sweep.py` runs `fit.py` over every combination of a few options on one input. Each run is its own process with a time limit, so a combination that does not finish is stopped and recorded with the stage it was in. `sweep_page.py` then measures the runs and writes one HTML page.
+
+```bash
+python cubefit/sweep.py cubefit/data/rover.obj --out data/cubefit_sweep/rover \
+    --axis inside=flood,rays,winding-file --axis drop=on --axis normals=off,on \
+    --axis model=scalar,warp --axis res=16,32,64 --workers 5
+python cubefit/sweep_page.py data/cubefit_sweep/rover        # -> data/cubefit_sweep/rover/rover_sweep.html
+```
+
+- **Axes:** `--axis name=v1,v2,...`, repeated. Known names:
+  - `inside` (`rays`, `flood`, `winding`, and `winding-file` for `--inside winding --winding-orientation file`);
+  - `drop`, `normals` and `hier` (`on`/`off`);
+  - `model`, `res`, `method`;
+  - any other option of `fit.py`, for example `iters=300,600`.
+- **Running:** smallest grids first; `--workers` runs at a time (default 4) with `--threads` CPU threads each (default 2).
+  - `--limit` gives the time limit per resolution, in minutes (default 16=20, 32=45, 64=90, 128=180).
+  - A run that has a status file is skipped, so a stopped sweep continues where it was; `--redo` runs it again.
+  - Several `sweep.py` calls can write to one folder; the page shows them together.
+- **Measured against the true shape, not the points:** when every part of the input is closed (the OBJ's objects, or its files), the true shape is their union.
+  - Its surface is the input's triangles where they are not inside another part, and its inside is inside any part.
+  - Each part's orientation is fixed by the sign of its volume, so the file's orientation is not trusted here either.
+  - Otherwise the reference is all the triangles and there is no volume measure.
+- **What is measured:**
+  - RMS distances both ways between the fit's saved mesh and the true surface;
+  - the share of the true surface the fit misses and the share of the fit that is extra, beyond 1 % of the diagonal;
+  - the volume on the wrong side and the IoU;
+  - the error per family of parts;
+  - pieces, time, and where the time went.
+- **The page:** choose a value on each axis. The fit is shown next to the input, coloured by its distance to the true surface. Below are the error per part, a map of all runs by a chosen measure, and a sortable table.
+  - It is one file and opens from disk. three.js and the Draco decoder load from cdn.jsdelivr.net, as on the project's other pages; without them everything but the 3D view works.
+
 ## Tests
 
-`.venv/bin/python -m pytest cubefit/tests -q`: 22 tests, about 3 minutes. They cover:
+`.venv/bin/python -m pytest cubefit/tests -q`: 26 tests, about 5 minutes (the flood test of each soup adds about 15 s). They cover:
 - reading OBJ files;
 - several files as one shape;
 - normal orientation on a flipped soup;
 - the three inside tests on a sphere;
 - winding against flood on the open sphere;
+- overlapping boxes in one file: the flood reads the overlap as inside (rays: outside) and finds the walls inside;
+- `auto` leaving a flood that leaks;
+- the fit of the overlapping boxes: walls inside dropped without normals, no surface on them;
 - exact refinement, scalar and warp;
 - block meshing equal to whole-grid meshing;
 - fitting, saving, loading and remeshing;
 - hierarchical warp;
 - two files giving two pieces;
 - overlapping files (the dumbbell) without internal walls;
-- removing a bubble away from the input;
+- removing a bubble away from the input, and a speck (under a cell) with `--speck-cells`;
+- the keep rule with `--keep-pieces off-input`: a piece on the input counts 0, a bubble off it 1; with `all` (the default), every piece counts;
 - trimming;
 - a cloud with normals;
 - logistic;
@@ -280,15 +382,17 @@ The sphere and torus rows are from before the bubble removal and the per-level s
 | `viewer.py` | Polyscope viewer |
 | `pipeline.py` | options, grid, targets, stages, levels, report, saving |
 | `shapes.py` | OBJ reading and writing, the shape, sampling, normals |
-| `inside.py` | inside/outside: rays, flood, winding number |
+| `inside.py` | inside/outside: rays, flood (thin shell for soups), winding number; visible points |
 | `field.py` | the field file, exact refinement, meshing in blocks, trimming |
 | `make_test_data.py` | the test inputs |
+| `sweep.py` | runs `fit.py` over combinations of options, each in its own process with a time limit |
+| `sweep_page.py`, `sweep_page.html` | measures a sweep against the true shape and builds its page |
 | `tests/test_cubefit.py` | tests |
 
 ## Limits
 
 - **Sampson stage rejected:** on fine levels it often makes small extra pieces and is rejected by the keep rule. The chamfer refinement then does the work.
-- **Overlaps:** `rays` reads overlapping parts as outside where they overlap; use `winding` or `flood` for such inputs.
+- **Overlaps:** `rays` reads overlapping parts as outside where they overlap, and `winding` with the orientation from the ray test inherits that. The default flood handles them, unless the soup has holes; then `--close-gaps` or `--winding-orientation file` (if the file's triangles face out).
 - **Winding cost:** it costs the number of triangles times the number of query points. It is fine for 10⁵ triangles; slow for millions.
 - **ES and GRPO:** they run at most at 32³.
 - **Point-cloud distances:** distances to a cloud are to its nearest point, by brute force, so clouds of more than about 400 000 points are subsampled.

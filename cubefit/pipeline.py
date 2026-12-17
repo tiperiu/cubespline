@@ -66,12 +66,15 @@ class FitOptions:
     fit_points: int | None = None       # points the stages fit (None: 16 per surface cell, 4000-300000)
     cloud_points: int | None = None     # points distances are measured to (None: 32 per surface cell, 30000-400000)
     normal_k: int = 16                  # point clouds: neighbours for the PCA normals
-    drop_internal: bool | None = None   # drop points inside the shape on both sides (None: with several files)
+    drop_internal: bool | None = None   # drop points on walls inside the shape (None: on with a soup's flood
+                                        # test or with several files)
     # inside / outside
-    inside: str = "auto"                # rays | flood | winding | auto (winding with several files, else rays)
-    inside_radius: float | None = None  # shell radius in point spacings (None: 3 rays, 5 flood)
+    inside: str = "auto"                # rays | flood | winding | auto (soups: flood, if it leaks winding with
+                                        # several files, else rays; clouds: rays)
+    inside_radius: float | None = None  # shell radius in point spacings (None: 3 rays, 5 flood, 3 a soup's flood)
     close_gaps: float = 0.0             # the shell bridges gaps of this many cells
-    inside_voxels: int | None = None    # voxels per axis of the ray / flood test (None: max(192, 2 res))
+    inside_voxels: int | None = None    # voxels per axis of the ray / flood test (None: max(192, 2 res);
+                                        # a soup's flood max(512, 2 res))
     winding_orientation: str = "estimated"   # estimated | file
     winding_voxels: int = 96
     # stage 1: closed form (chamfer)
@@ -86,6 +89,10 @@ class FitOptions:
     shell_points: int | None = None     # labelled points 0.25-1.5 cells off the input (None: as fit points, >= 6000)
     disp_penalty: float = 1e-3          # warp: lambda mean(D^2), D in cells
     bubble_cells: float = 1.0           # remove surface pieces farther than this from the input (0: off)
+    keep_pieces: str = "all"            # the pieces the keep rule counts: all (as code/grid) | off-input (only
+                                        # those whose median distance to the input is >= ON_INPUT cells)
+    speck_cells: float | None = None    # remove surface pieces smaller than this across (cells; 0: off;
+                                        # None: 1 with keep_pieces off-input, else 0)
     # stage 3: chamfer refinement
     iters: int = 300                    # Adam steps at the finest level
     level_iters: int = 150              # Adam steps at the coarser levels (hierarchical)
@@ -136,6 +143,10 @@ class FitOptions:
                 raise ValueError(f"start resolution {o.start_res}: use one of {RESOLUTIONS}")
         if o.fit_depth is None:
             o.fit_depth = 2 if o.res <= 32 else 1
+        if o.keep_pieces not in ("off-input", "all"):
+            raise ValueError(f"keep_pieces '{o.keep_pieces}': off-input or all")
+        if o.speck_cells is None:
+            o.speck_cells = 1.0 if o.keep_pieces == "off-input" else 0.0
         if o.mesh_depth is None:
             o.mesh_depth = 2 if o.res <= 32 else 1
         if o.method in ("es", "grpo"):
@@ -289,8 +300,53 @@ def _cfg(GO, opts: FitOptions, model: GridModel, iters: int):
     return GO.GridFitConfig(**{k: v for k, v in vals.items() if k in keys})
 
 
+ON_INPUT = 0.5      # cells: a piece whose triangles are a median of less than this from the input is on it
+
+
+def surface_pieces(model: GridModel, p: torch.Tensor, target, depth: int):
+    """The surface's pieces: (piece of each triangle, triangle centroids, each piece's median
+    distance to the input and its extent, both in cells)."""
+    from grid.grid_marching import extract_topology
+    with torch.no_grad():
+        topo = extract_topology(model, p, depth)
+        if not len(topo.F):
+            return None
+        V = topo.vertices(p)
+    F = np.asarray(topo.F, np.int64)
+    comp = face_components(F)
+    ids, inv = np.unique(comp, return_inverse=True)
+    cen = V[torch.as_tensor(F)].mean(1)
+    d = target.distance(cen) / model.grid.h
+    n = len(ids)
+    counts = np.bincount(inv, minlength=n)
+    ds = d[np.lexsort((d, inv))]                                   # by piece, then by distance
+    first = np.cumsum(counts) - counts
+    med = (ds[first + (counts - 1) // 2] + ds[first + counts // 2]) / 2
+    T = V.numpy()[F]
+    lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)
+    np.minimum.at(lo, inv, T.min(1))
+    np.maximum.at(hi, inv, T.max(1))
+    return inv, cen, med, (hi - lo).max(1) / model.grid.h
+
+
 def _check(GO, model, p, target, opts):
-    return GO.quick_check(model, p, target, opts.fit_depth)
+    """(RMS, pieces the keep rule counts, all pieces). keep_pieces "all" (the default): every
+    piece counts, as in code/grid. "off-input" (an option): only the pieces off the input (median distance
+    >= ON_INPUT cells) count: a separate part of the input, a thin part that broke off, or a
+    speck on a wall is not what the count guards against (a bubble where there is no input),
+    and on the rover at 64^3 counting them threw away the best result of the fit (RMS 3.8e-3
+    against the true shape, the kept fit 2.1e-2). But a pocket of empty space inside the solid
+    near the input counts 0 too (two overlapping boxes: 72 triangles 0.46 cells off the input),
+    so "all" stayed the default (Tiberiu, 2026-12-17)."""
+    rms, total = GO.quick_check(model, p, target, opts.fit_depth)
+    if opts.keep_pieces == "all" or not total:
+        return rms, total, total
+    pcs = surface_pieces(model, p, target, opts.fit_depth)
+    return rms, int((pcs[2] >= ON_INPUT).sum()), total
+
+
+def _pieces_text(s, opts) -> str:
+    return f"{s[2]} pieces" + ("" if opts.keep_pieces == "all" else f" ({s[1]} off the input)")
 
 
 def stage_closed_form(GO, opts, model, target, shell, pr: Progress):
@@ -303,7 +359,7 @@ def stage_closed_form(GO, opts, model, target, shell, pr: Progress):
             Ga = GO.fit_closed_form(model.grid, target, shell, opts.off_weight, opts.smooth_weight, a,
                                     opts.closed_iters)
         sa = _check(GO, model, model.join(Ga), target, opts)
-        pr.log(f"   RMS {sa[0]:.4e}, {sa[1]} pieces")
+        pr.log(f"   RMS {sa[0]:.4e}, {_pieces_text(sa, opts)}")
         if best is None or (np.isinf(sa[0]), sa[1], sa[0]) < (np.isinf(best[1][0]), best[1][1], best[1][0]):
             best = (Ga, sa)
     return model.join(best[0]), best[1]
@@ -322,33 +378,32 @@ def face_components(F: np.ndarray) -> np.ndarray:
         lab = new
 
 
-def remove_bubbles(model: GridModel, p: torch.Tensor, target, depth: int, far: float, pr: Progress, rounds=3):
-    """Remove surface pieces that are not near the input: a piece whose triangles are a
-    median of more than `far` cells from the input is a bubble the optimizer made where it
-    has no points (e.g. 8 triangles 1.8 cells off the bunny's ears, next to a good surface).
+def remove_pieces(model: GridModel, p: torch.Tensor, target, depth: int, far: float, speck: float, pr: Progress,
+                  rounds=3):
+    """Remove surface pieces that are not near the input, and specks:
+      - a piece whose triangles are a median of more than `far` cells from the input is a
+        bubble the optimizer made where it has no points (e.g. 8 triangles 1.8 cells off
+        the bunny's ears, next to a good surface);
+      - a piece less than `speck` cells across is below what the grid resolves (e.g. 8-32
+        triangles where the rover's parts meet, tiny pockets of empty space in the solid).
     The corners of the cells it passes through take the inside test's side, with a value of
     their distance to the input (in the field's own scale), and the field is meshed again.
     Corners already on their side are left alone, so a piece the inside test agrees with
-    (a real separate part) stays."""
-    from grid.grid_marching import extract_topology
+    (a real separate part) stays. The largest piece is never touched."""
     g = model.grid
     corners = np.array([[(n >> a) & 1 for a in range(3)] for n in range(8)])
-    removed = 0
+    removed, tried = 0, set()
     for _ in range(rounds):
-        with torch.no_grad():
-            topo = extract_topology(model, p, depth)
-            if not len(topo.F):
-                break
-            V = topo.vertices(p)
-        comp = face_components(topo.F)
-        ids = np.unique(comp)
-        if len(ids) < 2:
+        pcs = surface_pieces(model, p, target, depth)
+        if pcs is None or len(pcs[2]) < 2:
             break
-        cen = V[torch.as_tensor(topo.F)].mean(1)
-        d = target.distance(cen) / g.h
-        bad = [i for i in ids if np.median(d[comp == i]) > far]
-        if not bad:
+        comp, cen, med, ext = pcs
+        main = int(np.argmax(np.bincount(comp)))
+        bad = [k for k in range(len(med)) if k != main and ((far and med[k] > far) or (speck and ext[k] < speck))]
+        key = tuple(np.round(cen[np.isin(comp, bad)].mean(0).numpy(), 6)) if bad else None
+        if not bad or key in tried:                                     # the inside test agrees with them
             break
+        tried.add(key)
         G, D = model.split(p.detach().clone())
         with torch.no_grad():
             slope = float((model.gradient(p, target.points[:20000]).norm(dim=-1) * g.h).median())
@@ -364,7 +419,7 @@ def remove_bubbles(model: GridModel, p: torch.Tensor, target, depth: int, far: f
         p = model.join(G, D)
         removed += len(bad)
     if removed:
-        pr.log(f"   removed {removed} piece(s) away from the input")
+        pr.log(f"   removed {removed} piece(s): away from the input or smaller than a speck")
     return p
 
 
@@ -386,10 +441,10 @@ def stage_sampson(GO, opts, model, target, p, s, shell, pr: Progress):
     _, D = model.split(p)
     p2 = model.join(G2, D)
     s2 = _check(GO, model, p2, target, opts)
-    if s2[1] > s[1] and opts.bubble_cells:
-        p2 = remove_bubbles(model, p2, target, opts.fit_depth, opts.bubble_cells, pr)
+    if s2[2] > s[2] and (opts.bubble_cells or opts.speck_cells):
+        p2 = remove_pieces(model, p2, target, opts.fit_depth, opts.bubble_cells, opts.speck_cells, pr)
         s2 = _check(GO, model, p2, target, opts)
-    pr.log(f"   RMS {s2[0]:.4e}, {s2[1]} pieces" + ("" if GO.improves(s2, s) else "   (not kept)"))
+    pr.log(f"   RMS {s2[0]:.4e}, {_pieces_text(s2, opts)}" + ("" if GO.improves(s2, s) else "   (not kept)"))
     if GO.improves(s2, s):
         p, s = p2, s2
     if model.kind == "warp":
@@ -397,10 +452,10 @@ def stage_sampson(GO, opts, model, target, p, s, shell, pr: Progress):
         p3 = GO.fit_sampson(model, target, p, opts.sampson_iters, opts.disp_penalty, n_points=n, shell=shell,
                             shell_weight=opts.shell_weight, tight=True)
         s3 = _check(GO, model, p3, target, opts)
-        if s3[1] > s[1] and opts.bubble_cells:
-            p3 = remove_bubbles(model, p3, target, opts.fit_depth, opts.bubble_cells, pr)
+        if s3[2] > s[2] and (opts.bubble_cells or opts.speck_cells):
+            p3 = remove_pieces(model, p3, target, opts.fit_depth, opts.bubble_cells, opts.speck_cells, pr)
             s3 = _check(GO, model, p3, target, opts)
-        pr.log(f"   RMS {s3[0]:.4e}, {s3[1]} pieces" + ("" if GO.improves(s3, s) else "   (not kept)"))
+        pr.log(f"   RMS {s3[0]:.4e}, {_pieces_text(s3, opts)}" + ("" if GO.improves(s3, s) else "   (not kept)"))
         if GO.improves(s3, s):
             p, s = p3, s3
     return p, s
@@ -410,9 +465,21 @@ def stage_chamfer(GO, opts, model, target, p, iters, pr: Progress):
     if not iters:
         return p
     pr.at(f"3. chamfer refinement, {iters} Adam steps")
-    p, hist = GO.chamfer_refine(model, target, p, _cfg(GO, opts, model, iters), log_every=50 if pr.echo else 0)
+    check = None if opts.keep_pieces == "all" else (lambda q: _check(GO, model, q, target, opts))
+    p, hist = GO.chamfer_refine(model, target, p, _cfg(GO, opts, model, iters), log_every=50 if pr.echo else 0,
+                                check=check)
     s = _check(GO, model, p, target, opts)
-    pr.log(f"   kept: RMS {s[0]:.4e}, {s[1]} pieces")
+    if opts.keep_pieces == "off-input" and s[2] > 1 and (opts.speck_cells or opts.bubble_cells):
+        # the chamfer steps may keep specks on the input (they no longer count): remove them as
+        # after stage 2; kept if no piece off the input is added and the RMS rises by under 1 %
+        p2 = remove_pieces(model, p, target, opts.fit_depth, opts.bubble_cells, opts.speck_cells, pr)
+        if p2 is not p:
+            s2 = _check(GO, model, p2, target, opts)
+            if s2[2] < s[2] and s2[1] <= s[1] and s2[0] <= 1.01 * s[0]:
+                p, s = p2, s2
+            else:
+                pr.log(f"   (not kept: RMS {s2[0]:.4e}, {_pieces_text(s2, opts)})")
+    pr.log(f"   kept: RMS {s[0]:.4e}, {_pieces_text(s, opts)}")
     return p
 
 
@@ -471,7 +538,7 @@ def fit_level(opts: FitOptions, model: GridModel, target, p_start, first: bool, 
         return stage_chamfer(GO, opts, model, target, p, opts.chamfer_after if final else opts.level_iters, pr)
     p_start = in_cells(model, p_start, target.points)
     s = _check(GO, model, p_start, target, opts)
-    pr.log(f"   from the coarser level: RMS {s[0]:.4e}, {s[1]} pieces")
+    pr.log(f"   from the coarser level: RMS {s[0]:.4e}, {_pieces_text(s, opts)}")
     p, s = stage_sampson(GO, opts, model, target, p_start, s, shell, pr)
     return stage_chamfer(GO, opts, model, target, p, iters, pr)
 
@@ -521,14 +588,16 @@ def fit(paths, opts: FitOptions, out_dir=None, name: str | None = None, pr: Prog
 
     pr.at("surface points")
     samples = S.surface_points(shape, n_cloud, n_fit, opts.seed)
-    if opts.inside == "auto":                                 # several files may overlap: rays would fail there
-        opts.inside = "winding" if len(shape.sources) > 1 and shape.kind == "soup" else "rays"
     pr.at(f"inside / outside ({opts.inside})")
     inside = IN.build_inside(shape, samples.cloud, grid, opts.inside, opts.inside_radius, opts.close_gaps,
                              opts.inside_voxels, opts.winding_orientation, opts.winding_voxels, opts.seed, pr.log)
+    opts.inside = inside.method                                   # the test used (auto chooses)
     step = min(getattr(inside, "v", grid.h / 4), grid.h / 2)     # how far off the surface the sides are compared
-    drop = opts.drop_internal if opts.drop_internal is not None else len(shape.sources) > 1
-    if opts.normals or drop:
+    by_flood = inside.method == "flood"                          # walls inside: no outside next to them, no normals
+    drop = opts.drop_internal if opts.drop_internal is not None else \
+        (by_flood and shape.kind == "soup") or len(shape.sources) > 1
+    opts.drop_internal = drop
+    if opts.normals or (drop and not by_flood):
         pr.at("normals (estimated, oriented by the inside test)")
         S.estimate_normals(shape, samples, inside, step, opts.normal_k)
         pr.log(f"  {samples.oriented_fraction:.1%} decided by the inside test, the rest by their neighbours")
@@ -612,23 +681,30 @@ def fit(paths, opts: FitOptions, out_dir=None, name: str | None = None, pr: Prog
 
 
 def drop_internal(samples: S.Samples, inside, step: float, pr: Progress) -> S.Samples:
-    """Drop cloud points that have the inside on both sides (walls inside the shape, e.g.
-    where parts overlap): they are not on the surface of the solid."""
-    P = torch.as_tensor(samples.cloud, dtype=DT)
-    N = torch.as_tensor(samples.cloud_normals, dtype=DT)
-    both = np.zeros(len(P), bool)
-    for i in range(0, len(P), 200000):
-        a = inside.label(P[i:i + 200000] + step * N[i:i + 200000])
-        b = inside.label(P[i:i + 200000] - step * N[i:i + 200000])
-        both[i:i + 200000] = ((a < 0) & (b < 0)).numpy()
-    keep = ~both
+    """Drop cloud points on walls inside the shape (e.g. where parts overlap): they are not
+    on the surface of the solid. With a flood test: the points with no outside region
+    within reach (inside.visible; no normals). Otherwise: the points with the inside on
+    both sides, a step along the normal each way. The distances to a soup then go only to
+    the triangles of the points kept (SoupDistance takes its candidates from them)."""
+    if inside.method == "flood":
+        hidden = ~IN.visible(inside, samples.cloud)
+        how = "no outside within the shell"
+    else:
+        P = torch.as_tensor(samples.cloud, dtype=DT)
+        N = torch.as_tensor(samples.cloud_normals, dtype=DT)
+        hidden = np.zeros(len(P), bool)
+        for i in range(0, len(P), 200000):
+            a = inside.label(P[i:i + 200000] + step * N[i:i + 200000])
+            b = inside.label(P[i:i + 200000] - step * N[i:i + 200000])
+            hidden[i:i + 200000] = ((a < 0) & (b < 0)).numpy()
+        how = "inside on both sides"
+    keep = ~hidden
     nf = len(samples.fit)
-    pr.log(f"  dropped {both.sum()} internal points ({both.mean():.1%})")
-    out = S.Samples(fit=samples.fit[keep[:nf]], cloud=samples.cloud[keep],
-                    cloud_tri=None if samples.cloud_tri is None else samples.cloud_tri[keep],
-                    fit_normals=samples.fit_normals[keep[:nf]], cloud_normals=samples.cloud_normals[keep],
-                    oriented_fraction=samples.oriented_fraction)
-    return out
+    pr.log(f"  dropped {hidden.sum()} points on walls inside the shape ({hidden.mean():.1%}; {how})")
+    sub = lambda a, k: None if a is None else a[k]                   # noqa: E731
+    return S.Samples(fit=samples.fit[keep[:nf]], cloud=samples.cloud[keep], cloud_tri=sub(samples.cloud_tri, keep),
+                     fit_normals=sub(samples.fit_normals, keep[:nf]), cloud_normals=sub(samples.cloud_normals, keep),
+                     oriented_fraction=samples.oriented_fraction)
 
 
 def result_name(res_or_meta, name: str | None = None) -> str:

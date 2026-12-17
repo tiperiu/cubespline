@@ -312,14 +312,18 @@ def surface_chamfer(S: torch.Tensor, V: torch.Tensor, F: np.ndarray, target: T.G
     return d_fit.square().mean() + d_tgt.mean()
 
 
-def chamfer_refine(model: GridModel, target: T.GridTarget, p0, cfg: GridFitConfig, log_every=50):
-    """Adam on the chamfer distance through marching cubes. Returns (best p, history)."""
+def chamfer_refine(model: GridModel, target: T.GridTarget, p0, cfg: GridFitConfig, log_every=50, check=None):
+    """Adam on the chamfer distance through marching cubes. Returns (best p, history).
+    check(p) -> (RMS, pieces, ...) for keep-best; default quick_check (every piece counts).
+    cubefit passes one that counts only pieces off the input (a third entry: all pieces)."""
+    if check is None:
+        check = lambda q: quick_check(model, q, target, cfg.depth)        # noqa: E731
     gen = torch.Generator().manual_seed(cfg.seed)
     p = p0.clone().requires_grad_(True)
     opt = torch.optim.Adam([p], lr=cfg.lr)
     g_norm = float(p.detach()[model.field_slice].norm())
     h2 = model.grid.h ** 2
-    best_p, best = p.detach().clone(), quick_check(model, p.detach(), target, cfg.depth)
+    best_p, best = p.detach().clone(), check(p.detach())
     history = [(0, None, best[0])]
     t0 = time.time()
     for it in range(cfg.iters):
@@ -342,12 +346,13 @@ def chamfer_refine(model: GridModel, target: T.GridTarget, p0, cfg: GridFitConfi
         with torch.no_grad():                                     # the scale of G is free
             p[model.field_slice] *= g_norm / p[model.field_slice].norm()
         if (it + 1) % cfg.check_every == 0 or it + 1 == cfg.iters:
-            s = quick_check(model, p.detach(), target, cfg.depth)
+            s = check(p.detach())
             history.append((it + 1, loss.item(), s[0]))
             if improves(s, best):
                 best, best_p = s, p.detach().clone()
             if log_every and ((it + 1) % log_every == 0 or it + 1 == cfg.iters):
-                print(f"  iter {it + 1:4d}  chamfer loss {loss.item():.4e}   RMS {s[0]:.4e}, {s[1]} pieces   "
+                pcs = f"{s[1]} pieces" if len(s) < 3 else f"{s[2]} pieces ({s[1]} counted)"
+                print(f"  iter {it + 1:4d}  chamfer loss {loss.item():.4e}   RMS {s[0]:.4e}, {pcs}   "
                       f"(best {best[0]:.4e}, {time.time() - t0:.1f}s)")
     return best_p, history
 

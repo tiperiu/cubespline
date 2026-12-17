@@ -1,5 +1,5 @@
 """
-Tests of the cubefit application (about 2 minutes):
+Tests of the cubefit application (about 5 minutes):
 
     .venv/bin/python -m pytest cubefit/tests -q
 """
@@ -184,12 +184,60 @@ def test_command_line_has_every_option():
                                                                                      "points", 1.5)
 
 
+def _overlapping_boxes(tmp_path):
+    """One OBJ file, two closed boxes that overlap (as the rover's parts): box B pokes
+    through box A, so B's walls for |x| < 0.3 and A's wall x = 0.3 for |y|, |z| < 0.3 are
+    inside the solid. A soup: random order, a third of the triangles flipped."""
+    from cubefit import make_test_data as MT
+    T = np.concatenate([MT.box((-1, -0.5, -0.5), (0.3, 0.5, 0.5), 8), MT.box((-0.3, -0.3, -0.3), (1, 0.3, 0.3), 8)])
+    path = tmp_path / "boxes.obj"
+    V, F = MT.soupify(T, np.random.default_rng(0))
+    S.write_obj(path, V, F)
+    return path
+
+
+def test_flood_of_a_soup_sees_overlapping_parts_in_one_file(tmp_path):
+    sh = S.load_shape([_overlapping_boxes(tmp_path)])
+    grid = PL.make_grid(sh.lo, sh.hi, PL.FitOptions(res=16).resolved())
+    cloud = S.surface_points(sh, 60000, 4000).cloud
+    io = IN.build_inside(sh, cloud, grid, "auto", log=lambda m: None)
+    rays = IN.build_inside(sh, cloud, grid, "rays", log=lambda m: None)
+    overlap = torch.tensor([[0.0, 0.0, 0.0], [0.1, 0.2, -0.2]], dtype=DT)
+    assert io.method == "flood" and io.closed > 0.99
+    assert (io.label(overlap) == -1).all()                                # inside both boxes: inside
+    assert (rays.label(overlap) == 1).all()                               # two walls on every ray: "outside"
+    hidden = np.array([[-0.3, 0.1, 0.1], [0.0, 0.3, 0.0], [0.3, 0.1, -0.1]])     # B's walls in A, A's wall in B
+    shown = np.array([[-1.0, 0.1, 0.1], [0.0, 0.5, 0.0], [0.3, 0.4, 0.0], [1.0, 0.0, 0.1], [0.6, 0.3, 0.0]])
+    assert not IN.visible(io, hidden).any()
+    assert IN.visible(io, shown).all()
+
+
+def test_auto_inside_leaves_a_leaking_flood():
+    sh = S.load_shape([DATA / "open_sphere_soup.obj"])
+    grid = PL.make_grid(sh.lo, sh.hi, PL.FitOptions(res=16).resolved())
+    io = IN.build_inside(sh, S.surface_points(sh, 30000, 4000).cloud, grid, "auto", log=lambda m: None)
+    assert io.method == "rays"                                            # one file: rays, not winding
+
+
+def test_fit_of_overlapping_parts_drops_the_walls_inside_without_normals(tmp_path):
+    res = PL.fit([_overlapping_boxes(tmp_path)], quick(res=16), None, pr=PL.Progress(**QUIET))
+    o, rep = res.field.meta["options"], res.report
+    assert o["inside"] == "flood" and o["drop_internal"]
+    assert rep["oriented_fraction"] is None                               # no normals were estimated
+    assert 0.15 < 1 - rep["points"]["cloud"] / rep["points"]["cloud_before_drop"] < 0.3
+    V, F, _ = res.mesh
+    c = V[F].mean(1)
+    walls = (np.abs(c[:, 0] + 0.3) < 0.08) & (np.abs(c[:, 1]) < 0.2) & (np.abs(c[:, 2]) < 0.2)
+    assert walls.sum() == 0                                               # no surface on B's end inside A
+    assert rep["error"]["surface_pieces"] == 1
+
+
 def test_overlapping_files_union_without_internal_walls():
-    """The dumbbell: two spheres and a bar that overlap. With several files the inside test
-    is the winding number of each file's triangles turned out by its own ray test, so the
-    walls inside the overlap are dropped and the fit has no surface inside the spheres."""
+    """The dumbbell: two spheres and a bar that overlap, in three files. The flood test reads
+    the overlap as inside, the walls inside it are dropped and the fit has no surface inside
+    the spheres."""
     res = PL.fit(sorted((DATA / "dumbbell").glob("*.obj")), quick(res=16), None, pr=PL.Progress(**QUIET))
-    assert res.field.meta["options"]["inside"] == "winding"
+    assert res.field.meta["options"]["inside"] == "flood"
     assert 0.12 < 1 - len(res.samples.cloud) / res.report["points"]["cloud_before_drop"] < 0.25
     V, F, _ = res.mesh
     c = V[F].mean(1)
@@ -212,8 +260,30 @@ def test_a_bubble_away_from_the_input_is_removed():
     G[corner] = -0.5                                                                  # a small bubble there
     from grid import grid_optimize as GO
     assert GO.quick_check(m, G, target, 2)[1] == 2
-    G2 = PL.remove_bubbles(m, G, target, 2, 1.0, PL.Progress(**QUIET))
+    G2 = PL.remove_pieces(m, G, target, 2, 1.0, 0.0, PL.Progress(**QUIET))
     assert GO.quick_check(m, G2, target, 2)[1] == 1
+    G3 = PL.remove_pieces(m, G, target, 2, 0.0, 1.0, PL.Progress(**QUIET))      # also a speck: under a cell
+    assert GO.quick_check(m, G3, target, 2)[1] == 1
+
+
+def test_the_keep_rule_counts_only_pieces_off_the_input():
+    """keep_pieces off-input: the sphere on the input counts 0, a bubble 1+ cells off it counts 1;
+    with "all" (the default) every piece counts, as in code/grid."""
+    from dataclasses import replace
+    from grid import grid_optimize as GO
+    sh = S.load_shape([DATA / "sphere_soup.obj"])
+    o = PL.FitOptions(res=16, keep_pieces="off-input").resolved()
+    grid = PL.make_grid(sh.lo, sh.hi, o)
+    samples = S.surface_points(sh, 30000, 8000)
+    io = IN.build_inside(sh, samples.cloud, grid, "rays", log=lambda m: None)
+    target = PL.make_target(o, samples, io, grid, "sphere", sh)
+    m = GridModel(grid, "scalar")
+    X = torch.as_tensor(grid.vertex_positions(), dtype=DT)
+    G = (X.norm(dim=1) - 1) / grid.h
+    assert PL._check(GO, m, G, target, o)[1:] == (0, 1)
+    G[(X - torch.tensor([1.25, 1.25, 1.25], dtype=DT)).norm(dim=1).argmin()] = -0.5
+    assert PL._check(GO, m, G, target, o)[1:] == (1, 2)
+    assert PL._check(GO, m, G, target, replace(o, keep_pieces="all"))[1:] == (2, 2)
 
 
 def test_viewer_fit_runs_while_the_window_draws(tmp_path):

@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cubefit parameter sweep</title>
+<style>
+:root {
+  --bg: #ffffff; --panel: #f6f7f9; --ink: #1d232b; --ink2: #4a5561; --muted: #7b8591; --line: #dfe3e8;
+  --accent: #2f6db5; --accent-soft: #e3eefa; --sel: #1d232b; --view: #eef1f4;
+  --bad: #b3261e; --warn: #9a5b00; --good: #1f7a3d;
+  --seq0: #eef4fb; --seq1: #0b3d78;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14181d; --panel: #1c2128; --ink: #e8ecf0; --ink2: #b4bcc6; --muted: #8a94a0; --line: #2e353e;
+    --accent: #7fb0ea; --accent-soft: #1f3450; --sel: #e8ecf0; --view: #1a1f25;
+    --bad: #ff8a80; --warn: #f2b45a; --good: #6fd08f;
+    --seq0: #1d2a3a; --seq1: #9cc8ff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+.wrap { max-width: 1500px; margin: 0 auto; padding: 18px 22px 40px; }
+h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; }
+h2 { font-size: 15px; margin: 0 0 8px; font-weight: 650; }
+.sub { color: var(--ink2); margin: 0 0 14px; max-width: 1100px; }
+.muted { color: var(--muted); }
+code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+#controls { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: flex-end; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 14px; }
+.ctl .lab { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+.seg button { border: 0; background: transparent; color: var(--ink); padding: 5px 11px; font: inherit; font-size: 13px; cursor: pointer; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.seg button:hover { background: var(--accent-soft); }
+.seg button.on { background: var(--sel); color: var(--bg); }
+.seg button.off { color: var(--muted); }
+.top { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(330px, 1fr); gap: 14px; }
+@media (max-width: 1000px) { .top, .row2 { grid-template-columns: 1fr !important; } }
+#vbox { position: relative; background: var(--view); border: 1px solid var(--line); border-radius: 10px; min-height: 520px; overflow: hidden; }
+#gl { width: 100%; height: 100%; display: block; position: absolute; inset: 0; }
+.pane-label { position: absolute; top: 10px; font-size: 12.5px; background: color-mix(in srgb, var(--bg) 82%, transparent); padding: 3px 8px; border-radius: 6px; pointer-events: none; }
+#labA { left: 10px; } #labB { left: calc(50% + 10px); }
+#divider { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--line); }
+#vtools { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 8px; align-items: center; }
+#vtools button { font: inherit; font-size: 12.5px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+#vtools button.on { background: var(--sel); color: var(--bg); }
+#legend { position: absolute; left: calc(50% + 10px); bottom: 10px; font-size: 11.5px; background: color-mix(in srgb, var(--bg) 85%, transparent); padding: 6px 8px; border-radius: 6px; }
+#legend .bar { width: 200px; height: 9px; border-radius: 3px; margin: 3px 0 2px; }
+#legend .ticks { display: flex; justify-content: space-between; width: 200px; color: var(--ink2); }
+#vmsg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--ink2); text-align: center; max-width: 70%; }
+#details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.status { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; padding: 2px 9px; border-radius: 99px; font-size: 12.5px; border: 1px solid currentColor; }
+.status.done { color: var(--good); } .status.timeout { color: var(--warn); } .status.error { color: var(--bad); } .status.none { color: var(--muted); }
+.hero { margin: 10px 0 12px; }
+.hero .v { font-size: 30px; font-weight: 650; letter-spacing: -.01em; }
+.hero .l { color: var(--ink2); font-size: 12.5px; }
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.card { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+.card .l { font-size: 11.5px; color: var(--muted); }
+.card .v { font-size: 16px; font-weight: 600; }
+.card .s { font-size: 11.5px; color: var(--ink2); }
+.kv { margin-top: 12px; font-size: 12.5px; color: var(--ink2); }
+.kv div { margin: 2px 0; }
+.stages { margin-top: 12px; }
+.stage { display: grid; grid-template-columns: 150px 1fr 52px; gap: 8px; align-items: center; font-size: 12px; margin: 2px 0; }
+.stage .b { height: 8px; border-radius: 0 4px 4px 0; background: var(--accent); min-width: 1px; }
+.stage .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink2); }
+.stage .t { text-align: right; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); gap: 14px; margin-top: 14px; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.pbar { display: grid; grid-template-columns: 150px 1fr 120px; gap: 8px; align-items: center; font-size: 12.5px; margin: 3px 0; }
+.pbar .b { height: 10px; border-radius: 0 4px 4px 0; background: var(--accent); min-width: 1px; }
+.pbar .t { color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pbar .tau { position: relative; }
+#hm { border-collapse: separate; border-spacing: 2px; font-size: 12px; }
+#hm th { font-weight: 600; color: var(--ink2); padding: 2px 4px; text-align: center; white-space: nowrap; }
+#hm th.row { text-align: right; }
+#hm td { width: 64px; height: 30px; text-align: center; border-radius: 4px; cursor: pointer; font-variant-numeric: tabular-nums; border: 2px solid transparent; }
+#hm td.sel { border-color: var(--sel); }
+#hm td.none { background: transparent; color: var(--muted); cursor: default; border: 1px dashed var(--line); }
+#hm td.timeout, #hm td.error { background: repeating-linear-gradient(135deg, var(--panel), var(--panel) 4px, var(--line) 4px, var(--line) 6px); font-weight: 600; }
+#hm td.timeout { color: var(--warn); } #hm td.error { color: var(--bad); }
+.hmhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.hmleg { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink2); }
+.hmleg .bar { width: 120px; height: 9px; border-radius: 3px; background: linear-gradient(90deg, var(--seq0), var(--seq1)); }
+table.runs { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+table.runs th { text-align: left; font-weight: 600; color: var(--ink2); border-bottom: 1px solid var(--line); padding: 5px 6px; cursor: pointer; white-space: nowrap; position: sticky; top: 0; background: var(--panel); }
+table.runs td { padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.runs tr { cursor: pointer; }
+table.runs tr:hover td { background: var(--accent-soft); }
+table.runs tr.sel td { background: var(--accent-soft); font-weight: 600; }
+.tablebox { max-height: 520px; overflow: auto; margin-top: 14px; }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--bg); padding: 6px 9px; border-radius: 6px; font-size: 12px; max-width: 360px; display: none; z-index: 10; }
+footer { margin-top: 18px; font-size: 12.5px; color: var(--ink2); }
+footer li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="title">cubefit parameter sweep</h1>
+  <p class="sub" id="sub"></p>
+  <div id="controls"></div>
+  <div class="top">
+    <div id="vbox">
+      <canvas id="gl"></canvas>
+      <div id="divider"></div>
+      <div class="pane-label" id="labA">input</div>
+      <div class="pane-label" id="labB">fit</div>
+      <div id="legend"></div>
+      <div id="vtools"><button id="bColor" class="on" title="colour the fit by its distance to the true surface">distance colours</button><button id="bHome">reset view</button></div>
+      <div id="vmsg"></div>
+    </div>
+    <aside id="details"></aside>
+  </div>
+  <div class="row2">
+    <div class="box"><h2 id="partsTitle">Error per part</h2><div class="muted" id="partsSub" style="font-size:12px;margin-bottom:8px"></div><div id="parts"></div></div>
+    <div class="box">
+      <div class="hmhead"><h2 style="margin:0">All runs</h2><div class="seg" id="metricSeg"></div><div class="hmleg" id="hmleg"></div></div>
+      <div style="overflow-x:auto"><table id="hm"></table></div>
+      <div class="muted" style="font-size:12px;margin-top:6px">Click a cell to show that run. ⏱ stopped at the time limit, ✕ failed, dashed: not run.</div>
+    </div>
+  </div>
+  <div class="box tablebox"><h2>Table</h2><table class="runs" id="runs"></table></div>
+  <footer id="foot"></footer>
+</div>
+<div id="tip"></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/draco/draco_decoder.js"></script>
+<script>
+const DATA = /*DATA*/null;
+const $ = id => document.getElementById(id);
+const domReady = new Promise(r => document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", r) : r());
+const IN = DATA.input;
+const AXES = ["inside", "drop", "normals", "model", "res", "method"].filter(k => DATA.axes[k]);
+const AXIS_NAME = { inside: "inside test", drop: "walls inside", normals: "normals", model: "model", res: "grid", method: "method" };
+const VAL_NAME = {
+  inside: { flood: "flood, thin shell", rays: "rays", winding: "winding", "winding-file": "winding, file orientation" },
+  drop: { on: "dropped", off: "kept" }, normals: { on: "estimated", off: "none" },
+  res: Object.fromEntries((DATA.axes.res || []).map(r => [r, r + "³"])),
+};
+const vname = (k, v) => (VAL_NAME[k] && VAL_NAME[k][v]) || v;
+const RUNS = DATA.runs;
+for (const r of RUNS) for (const k of AXES) if (r.config[k] === undefined) r.config[k] = "-";
+const key = c => AXES.map(k => c[k]).join("|");
+const BY = new Map(RUNS.map(r => [key(r.config), r]));
+
+/* ---------- formatting ---------- */
+const sci = v => v == null ? "–" : v.toExponential(2).replace("e-", "e-").replace("e+0", "");
+const pct = v => v == null ? "–" : (v < 0.001 && v > 0 ? "<0.1 %" : (100 * v).toFixed(v < 0.1 ? 1 : 0) + " %");
+const cells = (v, h) => v == null || !h ? "" : (v / h).toFixed(3) + " cells";
+const dur = s => s == null ? "–" : s < 90 ? s.toFixed(0) + " s" : s < 5400 ? (s / 60).toFixed(1) + " min" : (s / 3600).toFixed(1) + " h";
+const statusIcon = { done: "✓", timeout: "⏱", error: "✕" };
+const statusText = r => !r ? "not run" : r.status === "done" ? "finished" : r.status === "timeout" ? `did not finish in ${dur(r.limit)}` : "failed";
+
+/* ---------- state ---------- */
+const best = RUNS.filter(r => r.metrics && r.metrics.rms != null).sort((a, b) => a.metrics.rms - b.metrics.rms)[0];
+const state = { sel: { ...(best || RUNS[0]).config }, metric: "rms", color: true, sortKey: "rms", sortDir: 1 };
+
+/* ---------- header ---------- */
+function header() {
+  $("title").textContent = `${IN.files.join(", ")}: parameter sweep`;
+  const ref = IN.exact
+    ? `the exact shape, the union of its ${IN.parts} closed parts (${pct(IN.hidden_share)} of the input's surface is walls inside other parts, not surface)`
+    : `all of its triangles (its parts are not all closed, so there is no exact inside)`;
+  $("sub").innerHTML = `${RUNS.length} fits of <code>${IN.files.join(" ")}</code> (${IN.triangles.toLocaleString()} triangles), each measured against ${ref}. ` +
+    `Choose the options above; the fit is shown next to the input, coloured by its distance to the true surface. ` +
+    `τ = ${sci(IN.tau)} (1 % of the diagonal) is the distance beyond which surface counts as missed or extra.`;
+}
+
+/* ---------- controls ---------- */
+function nearestRun(cfg, fixed) {
+  let bestR = null, bestS = -1;
+  for (const r of RUNS) {
+    if (fixed && r.config[fixed] !== cfg[fixed]) continue;
+    let s = 0; AXES.forEach((k, i) => { if (r.config[k] === cfg[k]) s += 10 - i; });
+    if (s > bestS) { bestS = s; bestR = r; }
+  }
+  return bestR;
+}
+function select(cfg, fixed) {
+  const r = BY.get(key(cfg)) || nearestRun(cfg, fixed);
+  if (r) state.sel = { ...r.config };
+  update();
+}
+function renderControls() {
+  const host = $("controls"); host.innerHTML = "";
+  for (const k of AXES) {
+    const vals = DATA.axes[k];
+    if (!vals || vals.length < 1) continue;
+    const d = document.createElement("div"); d.className = "ctl";
+    d.innerHTML = `<div class="lab">${AXIS_NAME[k]}</div>`;
+    const seg = document.createElement("div"); seg.className = "seg";
+    for (const v of vals) {
+      const b = document.createElement("button"); b.textContent = vname(k, v);
+      const cfg = { ...state.sel, [k]: v };
+      const exists = BY.has(key(cfg));
+      b.className = state.sel[k] === v ? "on" : exists ? "" : "off";
+      b.title = exists ? "" : "no run with this value and the other choices: the nearest run is shown";
+      b.onclick = () => select(cfg, k);
+      seg.appendChild(b);
+    }
+    d.appendChild(seg); host.appendChild(d);
+  }
+}
+
+/* ---------- details ---------- */
+function card(l, v, s = "") { return `<div class="card"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`; }
+function stageRows(r) {
+  const st = r.stages || [];
+  if (!st.length) return "";
+  const end = r.status === "done" ? st[st.length - 1][0] : r.seconds;
+  const rows = st.map((s, i) => ({ name: s[1], t: (i + 1 < st.length ? st[i + 1][0] : end) - s[0] }))
+    .filter(x => !/^done in/.test(x.name));
+  const max = Math.max(...rows.map(x => x.t), 1);
+  const last = r.status !== "done" ? rows.length - 1 : -1;
+  return `<div class="stages"><h2 style="font-size:13px">Where the time went</h2>` + rows.map((x, i) =>
+    `<div class="stage" title="${x.name}"><div class="n">${i === last ? "⏱ " : ""}${x.name}</div><div><div class="b" style="width:${(100 * x.t / max).toFixed(1)}%"></div></div><div class="t">${dur(x.t)}</div></div>`).join("") + `</div>`;
+}
+function renderDetails() {
+  const r = BY.get(key(state.sel));
+  const el = $("details");
+  if (!r) { el.innerHTML = `<span class="status none">not run</span>`; return; }
+  const m = r.metrics || {}, rep = r.report || {}, h = m.h;
+  let html = `<span class="status ${r.status}">${statusIcon[r.status] || ""} ${statusText(r)}</span> <span class="muted" style="margin-left:8px">${dur(r.seconds)}</span>`;
+  if (r.status !== "done") {
+    html += `<div class="kv"><div>Stopped at: <b>${r.stage || "–"}</b></div></div>`;
+    if (r.tail && r.status === "error") html += `<pre style="font-size:11px;white-space:pre-wrap;max-height:160px;overflow:auto">${r.tail.slice(-8).join("\n").replace(/</g, "&lt;")}</pre>`;
+    el.innerHTML = html + stageRows(r); return;
+  }
+  html += `<div class="hero"><div class="l">RMS distance to the true surface, both ways</div><div class="v">${sci(m.rms)}</div><div class="l">${cells(m.rms, h)}</div></div>`;
+  html += `<div class="cards">` +
+    card("true surface → fit", sci(m.true_to_fit), `${cells(m.true_to_fit, h)}; max ${sci(m.max_true_to_fit)}`) +
+    card("fit → true surface", sci(m.fit_to_true), `${cells(m.fit_to_true, h)}; max ${sci(m.max_fit_to_true)}`) +
+    card("missed surface", pct(m.missed), `true surface farther than τ from the fit`) +
+    card("extra surface", pct(m.extra), `fit farther than τ from the true surface`) +
+    (m.wrong_volume != null ? card("volume on the wrong side", pct(m.wrong_volume), `of the bounding box; IoU ${m.iou.toFixed(3)}`) : "") +
+    card("surface pieces", `${rep.pieces ?? "–"}${IN.pieces != null ? ` <span class="s">(true: ${IN.pieces})</span>` : ""}`, rep.watertight ? "watertight" : "not watertight") +
+    `</div>`;
+  const pts = rep.points || {};
+  const dropped = pts.cloud_before_drop ? 1 - pts.cloud / pts.cloud_before_drop : 0;
+  html += `<div class="kv">
+    <div>cubefit's own report (against the points it fitted): RMS ${sci(rep.rms)} (${rep.rms_cells != null ? rep.rms_cells.toFixed(3) : "–"} cells)</div>
+    <div>${(rep.inside || "").replace(/^inside\/outside: /, "inside test: ")}</div>
+    <div>points dropped as walls inside: ${pct(dropped)}; cell ${sci(h)}; levels ${(rep.levels || []).join(" → ")}; mesh ${m.triangles ? m.triangles.toLocaleString() : "–"} triangles</div>
+  </div>`;
+  el.innerHTML = html + stageRows(r);
+}
+
+/* ---------- per part ---------- */
+function renderParts() {
+  const r = BY.get(key(state.sel));
+  const host = $("parts");
+  $("partsSub").textContent = `RMS distance from each family of parts' visible surface to the fit (≥ τ = ${sci(IN.tau)} is about where a part goes missing), and the share of it farther than τ.`;
+  if (!r || !r.parts) { host.innerHTML = `<div class="muted">No measurement for this run.</div>`; return; }
+  const rows = Object.entries(r.parts).filter(([, v]) => v[0] != null).sort((a, b) => b[1][0] - a[1][0]);
+  const max = Math.max(...rows.map(([, v]) => v[0]), IN.tau * 1.2);
+  host.innerHTML = rows.map(([f, v]) => `<div class="pbar" title="${f}: ${v[2]} sample points"><div class="n" style="text-align:right">${f}</div>` +
+    `<div style="position:relative"><div class="b" style="width:${(100 * v[0] / max).toFixed(1)}%;${v[0] > IN.tau ? "background:var(--warn)" : ""}"></div>` +
+    `<div style="position:absolute;top:-3px;bottom:-3px;left:${(100 * IN.tau / max).toFixed(1)}%;border-left:1px dashed var(--ink2)"></div></div>` +
+    `<div class="t">${sci(v[0])} · ${pct(v[1])} missed</div></div>`).join("") +
+    `<div class="muted" style="font-size:11.5px;margin-top:6px">Dashed line: τ. Bars beyond it are drawn in amber.</div>`;
+}
+
+/* ---------- overview heatmap ---------- */
+const METRICS = {
+  rms: { name: "RMS", get: r => r.metrics && r.metrics.rms, fmt: v => sci(v), log: true },
+  missed: { name: "missed", get: r => r.metrics && r.metrics.missed, fmt: pct, log: false },
+  wrong_volume: { name: "wrong volume", get: r => r.metrics && r.metrics.wrong_volume, fmt: pct, log: false },
+  seconds: { name: "time", get: r => r.status === "done" ? r.seconds : null, fmt: dur, log: true },
+  pieces: { name: "pieces", get: r => r.report && r.report.pieces, fmt: v => String(v), log: true },
+};
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function hexRgb(h) { h = h.replace("#", ""); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function seqColor(t) {
+  const a = hexRgb(cssVar("--seq0")), b = hexRgb(cssVar("--seq1"));
+  return `rgb(${a.map((x, i) => Math.round(x + (b[i] - x) * t)).join(",")})`;
+}
+function renderMetricSeg() {
+  const host = $("metricSeg"); host.innerHTML = "";
+  for (const [k, m] of Object.entries(METRICS)) {
+    if (k === "wrong_volume" && !IN.exact) continue;
+    const b = document.createElement("button"); b.textContent = m.name; b.className = state.metric === k ? "on" : "";
+    b.onclick = () => { state.metric = k; renderMetricSeg(); renderHeatmap(); };
+    host.appendChild(b);
+  }
+}
+function renderHeatmap() {
+  const M = METRICS[state.metric];
+  const rowAxes = AXES.filter(k => ["inside", "drop", "method"].includes(k));
+  const colAxes = AXES.filter(k => ["model", "normals"].includes(k));
+  const resAx = AXES.includes("res") ? DATA.axes.res : ["-"];
+  const uniq = axes => [...new Map(RUNS.map(r => [axes.map(k => r.config[k]).join("|"), axes.map(k => r.config[k])])).values()];
+  const rows = uniq(rowAxes), cols = uniq(colAxes);
+  const vals = RUNS.map(M.get).filter(v => v != null && v > 0);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const tOf = v => vals.length < 2 || hi === lo ? 0.5 : M.log ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo);
+  let html = `<tr><th></th>` + cols.map(c => `<th colspan="${resAx.length}">${c.map((v, i) => colAxes[i] === "normals" ? (v === "on" ? "normals" : "no normals") : vname(colAxes[i], v)).join(", ")}</th>`).join("") + `</tr>`;
+  html += `<tr><th></th>` + cols.map(() => resAx.map(r => `<th>${vname("res", r)}</th>`).join("")).join("") + `</tr>`;
+  for (const rw of rows) {
+    html += `<tr><th class="row">${rw.map((v, i) => rowAxes[i] === "drop" ? (v === "on" ? "walls dropped" : "walls kept") : vname(rowAxes[i], v)).join(" · ")}</th>`;
+    for (const c of cols) for (const res of resAx) {
+      const cfg = {}; rowAxes.forEach((k, i) => cfg[k] = rw[i]); colAxes.forEach((k, i) => cfg[k] = c[i]); if (AXES.includes("res")) cfg.res = res;
+      const r = BY.get(key(cfg));
+      const sel = r && key(r.config) === key(state.sel) ? " sel" : "";
+      if (!r) { html += `<td class="none"></td>`; continue; }
+      if (r.status !== "done") { html += `<td class="${r.status}${sel}" data-k="${key(r.config)}">${statusIcon[r.status]}</td>`; continue; }
+      const v = M.get(r);
+      if (v == null) { html += `<td class="none${sel}" data-k="${key(r.config)}">–</td>`; continue; }
+      const t = tOf(v), bg = seqColor(t), ink = t > 0.55 ? cssVar("--bg") : cssVar("--ink");
+      html += `<td class="${sel}" data-k="${key(r.config)}" style="background:${bg};color:${ink}">${M.fmt(v)}</td>`;
+    }
+    html += `</tr>`;
+  }
+  $("hm").innerHTML = html;
+  $("hmleg").innerHTML = vals.length ? `<span>${M.fmt(lo)}</span><span class="bar"></span><span>${M.fmt(hi)}</span><span class="muted">${M.log ? "(log)" : ""} darker = larger</span>` : "";
+  $("hm").querySelectorAll("td[data-k]").forEach(td => {
+    const r = BY.get(td.dataset.k);
+    td.onclick = () => { state.sel = { ...r.config }; update(); };
+    td.onmousemove = ev => showTip(tipHtml(r), ev);
+    td.onmouseleave = hideTip;
+  });
+}
+function tipHtml(r) {
+  const c = AXES.map(k => `${AXIS_NAME[k]}: ${vname(k, r.config[k])}`).join("<br>");
+  const m = r.metrics || {};
+  return `${c}<br><b>${statusText(r)}</b>, ${dur(r.seconds)}` + (r.status === "done" ? `<br>RMS ${sci(m.rms)}, missed ${pct(m.missed)}, extra ${pct(m.extra)}` + (m.wrong_volume != null ? `, wrong volume ${pct(m.wrong_volume)}` : "") : `<br>stopped at: ${r.stage || "–"}`);
+}
+function showTip(html, ev) { const t = $("tip"); t.innerHTML = html; t.style.display = "block"; t.style.left = Math.min(ev.clientX + 14, innerWidth - 380) + "px"; t.style.top = ev.clientY + 14 + "px"; }
+function hideTip() { $("tip").style.display = "none"; }
+
+/* ---------- table ---------- */
+const COLS = [
+  ...AXES.map(k => ({ k, name: AXIS_NAME[k], get: r => r.config[k], fmt: v => vname(k, v) })),
+  { k: "status", name: "status", get: r => r.status, fmt: (v, r) => `${statusIcon[v] || ""} ${v === "done" ? "" : statusText(r)}` },
+  { k: "seconds", name: "time", get: r => r.seconds, fmt: dur },
+  { k: "rms", name: "RMS", get: r => r.metrics && r.metrics.rms, fmt: sci },
+  { k: "true_to_fit", name: "true → fit", get: r => r.metrics && r.metrics.true_to_fit, fmt: sci },
+  { k: "fit_to_true", name: "fit → true", get: r => r.metrics && r.metrics.fit_to_true, fmt: sci },
+  { k: "missed", name: "missed", get: r => r.metrics && r.metrics.missed, fmt: pct },
+  { k: "extra", name: "extra", get: r => r.metrics && r.metrics.extra, fmt: pct },
+  ...(IN.exact ? [{ k: "wrong_volume", name: "wrong volume", get: r => r.metrics && r.metrics.wrong_volume, fmt: pct }] : []),
+  { k: "pieces", name: "pieces", get: r => r.report && r.report.pieces, fmt: v => v ?? "–" },
+];
+function renderTable() {
+  const c = COLS.find(x => x.k === state.sortKey) || COLS[0];
+  const rows = [...RUNS].sort((a, b) => {
+    const va = c.get(a), vb = c.get(b);
+    if (va == null && vb == null) return 0; if (va == null) return 1; if (vb == null) return -1;
+    return (typeof va === "number" ? va - vb : String(va).localeCompare(String(vb), undefined, { numeric: true })) * state.sortDir;
+  });
+  let html = `<tr>` + COLS.map(x => `<th data-k="${x.k}">${x.name}${x.k === state.sortKey ? (state.sortDir > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + `</tr>`;
+  html += rows.map(r => `<tr data-k="${key(r.config)}" class="${key(r.config) === key(state.sel) ? "sel" : ""}">` + COLS.map(x => `<td>${x.fmt(x.get(r), r)}</td>`).join("") + `</tr>`).join("");
+  $("runs").innerHTML = html;
+  $("runs").querySelectorAll("th").forEach(th => th.onclick = () => { if (state.sortKey === th.dataset.k) state.sortDir *= -1; else { state.sortKey = th.dataset.k; state.sortDir = 1; } renderTable(); });
+  $("runs").querySelectorAll("tr[data-k]").forEach(tr => tr.onclick = () => { state.sel = { ...BY.get(tr.dataset.k).config }; update(); window.scrollTo({ top: 0, behavior: "smooth" }); });
+}
+
+/* ---------- footer ---------- */
+function renderFoot() {
+  $("foot").innerHTML = `<h2>How this was measured</h2><ul>
+  <li>The true surface: ${IN.exact ? `the input's triangles where they are not inside another of its ${IN.parts} closed parts (winding numbers, each part's orientation fixed by its volume). The true inside: inside any part (${pct(IN.inside_share)} of the bounding box). Pieces of the true shape: ${IN.pieces}.` : `all of the input's triangles (not all parts are closed: ${(IN.not_closed || []).join(", ")}).`}</li>
+  <li>true → fit: 20 000 points of the true surface to the fit's saved mesh; fit → true: 20 000 points of that mesh to the true surface. Distances are exact to the nearest triangles. RMS = √((mean d₁² + mean d₂²) / 2).</li>
+  <li>Missed / extra: the share farther than τ = ${sci(IN.tau)} (1 % of the diagonal ${IN.diag.toFixed(2)}). Volume: ${IN.exact ? "200 000 random points in the bounding box, the fit's inside (f &lt; 0) against the true inside" : "not available"}.</li>
+  <li>The fit is shown meshed at depth 1, each vertex coloured by its distance to the true surface. Pieces and watertightness are cubefit's own (at its fitting depth).</li>
+  <li>Runs: <code>cubefit/sweep.py</code> (each fit its own process, with a time limit), measured and built by <code>cubefit/sweep_page.py</code> on ${DATA.built}.</li>
+  ${DATA.commands.map(c => `<li><code>${c.replace(/</g, "&lt;")}</code></li>`).join("")}
+  </ul>`;
+}
+
+/* ---------- Draco meshes (inside this file) ---------- */
+let dracoP = null;
+function draco() {
+  if (!dracoP) dracoP = new Promise((res, rej) => {
+    if (typeof DracoDecoderModule === "undefined") { rej(new Error("The Draco decoder did not load (it comes from cdn.jsdelivr.net).")); return; }
+    DracoDecoderModule({ onModuleLoaded: D => res({ D }) });
+  });
+  return dracoP;
+}
+const bytesOf = b64 => { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return u8; };
+function decodeDraco(D, u8) {
+  const buffer = new D.DecoderBuffer(); buffer.Init(new Int8Array(u8.buffer, u8.byteOffset, u8.byteLength), u8.byteLength);
+  const dec = new D.Decoder(), mesh = new D.Mesh(), st = dec.DecodeBufferToMesh(buffer, mesh);
+  if (!st.ok()) throw new Error(`Draco: ${st.error_msg()}`);
+  const nf = mesh.num_faces(), nv = mesh.num_points();
+  const fb = nf * 12, fp = D._malloc(fb); dec.GetTrianglesUInt32Array(mesh, fb, fp);
+  const F = new Uint32Array(D.HEAPF32.buffer, fp, nf * 3).slice(); D._free(fp);
+  const pa = dec.GetAttribute(mesh, dec.GetAttributeId(mesh, D.POSITION)), pb = nv * 12, pp = D._malloc(pb);
+  dec.GetAttributeDataArrayForAllPoints(mesh, pa, D.DT_FLOAT32, pb, pp);
+  const P = new Float32Array(D.HEAPF32.buffer, pp, nv * 3).slice(); D._free(pp);
+  let C = null;
+  const cid = dec.GetAttributeId(mesh, D.COLOR);
+  if (cid >= 0) {
+    const ca = dec.GetAttribute(mesh, cid), nc = ca.num_components(), cb = nv * nc, cp = D._malloc(cb);
+    dec.GetAttributeDataArrayForAllPoints(mesh, ca, D.DT_UINT8, cb, cp);
+    const all = new Uint8Array(D.HEAPF32.buffer, cp, cb).slice(); D._free(cp);
+    C = new Uint8Array(nv); for (let i = 0; i < nv; i++) C[i] = all[i * nc];
+  }
+  D.destroy(mesh); D.destroy(dec); D.destroy(buffer);
+  return { P, F, C };
+}
+const geoms = new Map();
+function meshGeom(id) {
+  if (!geoms.has(id)) {
+    const p = (async () => {
+      await domReady;
+      const el = document.getElementById(id);
+      if (!el) throw new Error(`mesh ${id} is missing`);
+      const [{ D }] = await Promise.all([draco()]);
+      const m = decodeDraco(D, bytesOf(el.textContent)), g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(m.P, 3));
+      g.setIndex(new THREE.BufferAttribute(m.F, 1));
+      g.computeVertexNormals();
+      g.userData.err = m.C;
+      return g;
+    })();
+    p.catch(() => geoms.delete(id));
+    geoms.set(id, p);
+    if (geoms.size > 24) { const [old] = geoms.keys(); if (old !== "input") { geoms.get(old).then(g => g.dispose()).catch(() => {}); geoms.delete(old); } }
+  }
+  return geoms.get(id);
+}
+
+/* ---------- 3D viewer: input | fit, one camera ---------- */
+const RAMP = [[0, [0.80, 0.82, 0.85]], [0.5, [0.96, 0.62, 0.25]], [1, [0.55, 0.11, 0.09]]];   // 0, tau, >= 2 tau
+function ramp(t) {
+  for (let i = 1; i < RAMP.length; i++) if (t <= RAMP[i][0]) {
+    const [t0, a] = RAMP[i - 1], [t1, b] = RAMP[i], u = (t - t0) / (t1 - t0);
+    return a.map((x, j) => x + (b[j] - x) * u);
+  }
+  return RAMP[RAMP.length - 1][1];
+}
+const canvas = $("gl"), vbox = $("vbox");
+let renderer = null, camera, controls, scenes, meshA = null, meshB = null, light, centre;
+function home() {
+  // the bounding sphere fills the narrower of the two fields of view of a half-width pane
+  const R = IN.diag / 2, v = THREE.MathUtils.degToRad(camera.fov) / 2;
+  const hv = Math.atan(Math.tan(v) * camera.aspect), d = 0.8 * R / Math.sin(Math.min(v, hv));
+  const dir = new THREE.Vector3(0.62, 0.38, 0.69).normalize();
+  camera.position.copy(centre).addScaledVector(dir, d);
+  camera.near = d / 50; camera.far = d * 10; camera.updateProjectionMatrix();
+  controls.target.copy(centre); controls.update(); draw();
+}
+function initViewer() {
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
+  catch (e) { $("vmsg").textContent = "WebGL is not available in this browser."; return; }
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+  renderer.setScissorTest(true);
+  centre = new THREE.Vector3(...IN.lo.map((v, i) => (v + IN.hi[i]) / 2));
+  camera = new THREE.PerspectiveCamera(30, 1, IN.diag / 200, IN.diag * 20);
+  camera.up.set(0, 1, 0);
+  controls = new THREE.OrbitControls(camera, canvas);
+  controls.addEventListener("change", draw);
+  scenes = { A: new THREE.Scene(), B: new THREE.Scene() };
+  light = new THREE.DirectionalLight(0xffffff, 0.8);
+  for (const s of Object.values(scenes)) { s.add(new THREE.HemisphereLight(0xffffff, 0x808890, 0.55)); }
+  let first = true;
+  new ResizeObserver(() => { resize(); if (first) { first = false; home(); } }).observe(vbox);
+  resize(); home();
+}
+function resize() {
+  if (!renderer) return;
+  const w = vbox.clientWidth, h = vbox.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = (w / 2) / h; camera.updateProjectionMatrix(); draw();
+}
+function draw() {
+  if (!renderer) return;
+  const w = vbox.clientWidth, h = vbox.clientHeight, bg = new THREE.Color(cssVar("--view") || "#eef1f4");
+  light.position.copy(camera.position);
+  for (const [i, s] of [scenes.A, scenes.B].entries()) {
+    s.add(light);
+    renderer.setViewport(i * w / 2, 0, w / 2, h); renderer.setScissor(i * w / 2, 0, w / 2, h);
+    renderer.setClearColor(bg); renderer.clear(); renderer.render(s, camera);
+  }
+}
+function material(vertexColors) {
+  return new THREE.MeshStandardMaterial({ color: vertexColors ? 0xffffff : 0xa9b4c0, vertexColors, roughness: 0.75, metalness: 0.0, side: THREE.DoubleSide, flatShading: false });
+}
+async function loadViewer() {
+  if (!renderer) { $("legend").style.display = "none"; return; }
+  $("legend").innerHTML = state.color ? `distance to the true surface<div class="bar" style="background:linear-gradient(90deg,${[0, 0.25, 0.5, 0.75, 1].map(t => `rgb(${ramp(t).map(x => Math.round(255 * x)).join(",")})`).join(",")})"></div><div class="ticks"><span>0</span><span>τ = ${sci(IN.tau)}</span><span>≥ ${sci(2 * IN.tau)}</span></div>` : "";
+  $("legend").style.display = state.color ? "" : "none";
+  try {
+    if (!meshA) {
+      const g = await meshGeom("input");
+      meshA = new THREE.Mesh(g, material(false)); scenes.A.add(meshA);
+      $("labA").textContent = `input: ${IN.triangles.toLocaleString()} triangles, ${IN.parts} parts`;
+    }
+    const r = BY.get(key(state.sel));
+    if (meshB) { scenes.B.remove(meshB); meshB = null; }
+    $("vmsg").textContent = "";
+    if (!r || !r.mesh) {
+      $("labB").textContent = "fit";
+      $("vmsg").innerHTML = r ? `<span style="margin-left:50%">${statusIcon[r.status] || ""} ${statusText(r)}${r.stage ? `<br>stopped at: ${r.stage}` : ""}</span>` : "";
+      draw(); return;
+    }
+    const want = key(state.sel);
+    const g = await meshGeom(r.mesh);
+    if (key(state.sel) !== want) return;
+    if (state.color && g.userData.err) {
+      const n = g.attributes.position.count, col = new Float32Array(3 * n);
+      for (let i = 0; i < n; i++) { const c = ramp(g.userData.err[i] / 255); col[3 * i] = c[0]; col[3 * i + 1] = c[1]; col[3 * i + 2] = c[2]; }
+      g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    }
+    meshB = new THREE.Mesh(g, material(state.color && !!g.userData.err));
+    scenes.B.add(meshB);
+    $("labB").textContent = `fit: ${AXES.map(k => vname(k, r.config[k])).join(", ")}; ${r.mesh_triangles.toLocaleString()} triangles`;
+    draw();
+  } catch (e) { $("vmsg").textContent = e.message; }
+}
+$("bColor").onclick = () => { state.color = !state.color; $("bColor").className = state.color ? "on" : ""; loadViewer(); };
+$("bHome").onclick = () => home();
+
+function update() { renderControls(); renderDetails(); renderParts(); renderHeatmap(); renderTable(); loadViewer(); }
+domReady.then(() => {
+  header(); renderMetricSeg(); renderFoot();
+  if (typeof THREE !== "undefined" && THREE.OrbitControls) initViewer();
+  else $("vmsg").textContent = "The 3D view needs three.js, which loads from cdn.jsdelivr.net: it did not load (no network?). The rest of the page works without it.";
+  update();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { renderHeatmap(); draw(); });
+});
+</script>
+<!--BLOBS-->
+</body>
+</html>
