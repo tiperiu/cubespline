@@ -120,6 +120,7 @@ Of the rover's surface, 48.6 % is walls inside other parts; the thin flood drops
 
 `--res 8|16|32|64|128` is the number of cells along the longest side of the input's bounding box. The other sides get as many cubic cells as they need.
 - **Margin:** `--margin` (default 1) empty cells of the first level are left on every side.
+- **Offset grid:** `--grid-offset 0.5` shifts the grid by half a finest cell along x, y and z, so its vertices sit at the centres of the unshifted grid's cells. It has one cell fewer per axis and lies inside the unshifted grid (half a cell of margin left). With levels it loses one first-level cell instead, so the levels still nest; the room above the shape is then half a finest cell. An experiment for now: errors that depend on where the grid lines fall should land elsewhere on the shifted grid.
 - **Models:** `--model scalar` (a value per vertex) or `warp` (a value and a displacement D per vertex, in cells).
 
 **Hierarchical (`--hierarchical`):** on by default from 64³; `--no-hierarchical` turns it off.
@@ -137,20 +138,26 @@ Of the rover's surface, 48.6 % is walls inside other parts; the thin flood drops
 - A piece the inside test agrees with (a real separate part) stays.
 - On the bunny at 32³ this turned a rejected stage 2 (2 pieces) into a kept one: 3.9e-3, against 10.1e-3 before the stage.
 
-**Which pieces the keep rule counts (`--keep-pieces all | off-input`, default `all`):** with `all`, every surface piece counts, as in `code/grid`: a stage that adds any piece is rejected. On the rover at 64³ that threw away the best result of the fit.
+**Which pieces the keep rule counts (`--count-pieces none | large | all`, default `none`):** a new surface replaces the last kept one only if its RMS over the whole surface is lower **and** it has no more pieces. The option says which pieces are counted; the decision is always for the whole grid, never per cube.
+- **`none`:** no pieces, so the RMS alone decides. Bubbles away from the input are still removed after stage 2, but only if that does not raise the RMS (`--bubble-cells 0` turns it off).
+- **`large`:** only pieces at least one cell across (`LARGE`), wherever they are, also inside the chamfer steps (`chamfer_refine(check=...)`). A speck cannot reject a stage; a separate part or a bubble of a cell or more can.
+- **`all`** (the default until 2026-12-22): every piece, as in `code/grid`. One extra piece anywhere rejects the stage.
+
+On the rover at 64³ `all` threw away the best result of the fit:
 - **What happened:** the Sampson stage reached 3.8e-3 against the true rover (scalar; warp 3.4e-3). It was rejected for its 27 pieces (warp 14), and the kept fit ended at 2.1e-2 (warp 6.6e-3).
 - **What the pieces were:**
   - the antenna that really floats above the body;
   - two fragments of the other antenna, a rod thinner than a cell;
   - specks of 8-32 triangles under a cell across, most within half a cell of the true surface, where parts meet: tiny pockets of empty space in the solid, or of solid in empty space.
   - None was a bubble away from the input.
-- **`off-input`:** only pieces whose triangles are a median of at least half a cell (`ON_INPUT`) from the input count, also inside the chamfer steps (`chamfer_refine(check=...)`). A separate part, a thin part that broke off or a speck on a wall no longer blocks a stage.
-- **Specks (`--speck-cells`, 1 with `off-input`, else 0):** pieces less than this many cells across are removed after stage 2, as bubbles are: their cells' corners take the inside test's side; a piece the inside test agrees with stays.
-  - After the chamfer steps they are removed again; that result is kept only if it adds no piece off the input and raises the RMS by under 1 %.
+
+**Specks (`--speck-cells`, 1 with `--count-pieces large`, else 0):** pieces less than this many cells across are removed after stage 2, as bubbles are: their cells' corners take the inside test's side; a piece the inside test agrees with stays.
+- After the chamfer steps they are removed again; that result is kept only if it adds no large piece and raises the RMS by under 1 %.
   - The chamfer steps can leave specks: on the rover's warp 64³ fit, 19 specks of 8-16 triangles (removing them cost 7.6 %, so they stayed). They are under half a cell across and on the surface.
-- **What it gives up:** a wrong piece lying on the input no longer blocks a stage, for example a thin part breaking into fragments; only the RMS guards against that.
-- **Why it is not the default:** on two overlapping boxes (a test) it kept a pocket of empty space inside the solid, 72 triangles 1.4 cells across, where one box's buried wall meets the other, a median of 0.46 cells from the input. RMS 4.8e-3 with the pocket, 5.6e-3 with `all` and one piece.
-- **Results:** see [Results and times](#results-and-times).
+
+**On two overlapping boxes** (a test, 16³) a pocket of empty space can form inside the solid, where one box's buried wall meets the other. `all` and `large` end with one piece and RMS 5.6e-3. `none` ends at 4.8e-3 but keeps a pocket 0.8 cells across: a small wrong piece hardly changes the RMS, so with `none` nothing guards against it.
+
+Results: see [Results and times](#results-and-times).
 
 Each level only fixes what the coarser grid could not show. The fit points, labelled points and samples per step are sized for each level.
 
@@ -175,13 +182,13 @@ Every option of `pipeline.FitOptions` is a command-line flag (`--name-with-dashe
 
 | group | options (defaults) |
 |---|---|
-| grid | `--res 32`, `--model scalar`, `--margin 1`, `--hierarchical` (from 64), `--start-res 16` |
+| grid | `--res 32`, `--model scalar`, `--margin 1`, `--grid-offset 0`, `--hierarchical` (from 64), `--start-res 16` |
 | method | `--method chamfer`, `--normals` (off), `--normal-labels inside` |
 | points | `--fit-points`: 16 per surface cell (4000-300000), per level; `--cloud-points`: 32 per surface cell (30000-400000); `--normal-k 16`; `--drop-internal` (a soup's flood test, several files) |
 | inside | `--inside auto`, `--inside-radius` (3 rays, 5 flood point spacings; a soup's flood 3, and at least 1.5 voxels), `--close-gaps 0`, `--inside-voxels` (max(192, 2 res); a soup's flood max(512, 2 res)), `--winding-orientation estimated`, `--winding-voxels 96` |
 | stage 1 | `--anchor-weights 0.03 0.3` (one fit each, the best kept), `--smooth-weight 0.01`, `--off-weight 1`, `--normal-weight 1`, `--closed-iters 300` |
-| stage 2 | `--sampson-iters 100`, `--shell-weight 0.01`, `--shell-points` (as fit points, at least 6000), `--disp-penalty 0.001`, `--bubble-cells 1`, `--speck-cells` (1 with `--keep-pieces off-input`, else 0) |
-| keep rule | `--keep-pieces all` (every piece counts, as `code/grid`; `off-input`: only pieces off the input) |
+| stage 2 | `--sampson-iters 100`, `--shell-weight 0.01`, `--shell-points` (as fit points, at least 6000), `--disp-penalty 0.001`, `--bubble-cells 1`, `--speck-cells` (1 with `--count-pieces large`, else 0) |
+| keep rule | `--count-pieces none` (only the RMS decides; `large`: no more pieces a cell or more across; `all`: no more pieces, as `code/grid`) |
 | stage 3 | `--iters 300` (finest level), `--level-iters 150` (coarser levels), `--lr 0.001`, `--lr-final 1e-5`, `--samples` (a quarter of the surface cells, 3000-4000), `--check-every 10`, `--fit-depth` (2 up to 32³, else 1) |
 | classification | `--class-iters 400`, `--class-level-iters 200`, `--class-lr` (0.05 logistic, 0.01 ES), `--batch 4000`, `--band 0.1`, `--uniform 0.25`, `--tau 0.02`, `--weight-decay 0.001`, `--pop 32`, `--sigma 0.1`, `--group 32`, `--grpo-epochs 4`, `--clip 0.2`, `--kl-coef 0`, `--ref-every 10`, `--grpo-sigma 0.2`, `--grpo-lr 0.01`, `--chamfer-after 300`, `--class-max-res 32` |
 | output | `--mesh-depth` (2 up to 32³, else 1), `--trim 0`, `--eval-points 20000`, `--seed 0` |
@@ -219,6 +226,7 @@ Every option of `pipeline.FitOptions` is a command-line flag (`--name-with-dashe
 - **Input:** a test file, a test folder (as one shape) or any paths; read as soup or points. A soup is coloured by file.
 - **Fit:**
   - the main options at the top, every other option under "All options";
+  - **drop internal** (among the main options): auto (on for a soup whose flood test worked, or several files), on (drop the points on walls inside the shape) or off (keep them). Options that the fit decides when left alone (this one, hierarchical) are a choice of three, not a checkbox;
   - **Fit** runs in a separate process, so the window stays live and the fit runs at full speed; **Cancel** stops it at once. (In a thread it barely moved: Polyscope's window loop holds Python's lock, the GIL, and lets go of it about once per frame.)
   - the log shows below, and the result is saved and shown.
 - **Results:** open a saved fit with its input; mesh it again at another depth, with or without trimming.
@@ -253,7 +261,7 @@ Every option of `pipeline.FitOptions` is a command-line flag (`--name-with-dashe
 
 ## Results and times
 
-Measured on 2026-12-16 on an Apple M-series Mac (10 cores, 64 GB), scalar grid, `--method chamfer`, default options unless shown.
+Measured on 2026-12-16 on an Apple M-series Mac (10 cores, 64 GB), scalar grid, `--method chamfer`, default options unless shown. The default keep rule was then `--count-pieces all`; it is `none` since 2026-12-22, and these tables have not been rerun with it.
 - **RMS** is the symmetric chamfer RMS (as in the project README).
 - **input → fit** is the RMS distance from the input to the fit's surface: does the surface pass through the input?
 - **fit → input** is the other direction: is there surface where the input has none?
@@ -291,28 +299,37 @@ Measured on 2026-12-16 on an Apple M-series Mac (10 cores, 64 GB), scalar grid, 
 
 The sphere and torus rows are from before the bubble removal and the per-level scaling. Neither applies to a single-level fit that keeps its stages.
 
-**The new keep rule on the test inputs.** All eight (bunny, dumbbell, kayak, open sphere, sphere, torus cloud and soup, two parts), refitted with `--keep-pieces off-input`, have the same RMS as before. The bunny gained one 8-triangle speck; that refit ran before the specks were also removed after the chamfer steps.
+**The earlier rule `off-input`** (`--keep-pieces off-input`, 2026-12-16 to 22: only pieces a median of half a cell or more off the input counted; replaced by `large` and `none`). All eight test inputs (bunny, dumbbell, kayak, open sphere, sphere, torus cloud and soup, two parts), refitted with it, have the same RMS as before. The bunny gained one 8-triangle speck; that refit ran before the specks were also removed after the chamfer steps.
 
-**The rover** (`rover.obj`: 83 overlapping closed parts, 32 988 triangles, half of its surface walls inside other parts; one antenna floats above the body, so the true shape has 2 pieces). A sweep of 42 runs (`sweep.py`, page `data/cubefit_sweep/rover/rover_sweep.html`), measured against the true shape, the union of the parts. The sweep ran with the default keep rule (`--keep-pieces all`); RMS both ways, no normals:
+**The rover** (`rover.obj`: 83 overlapping closed parts, 32 988 triangles, half of its surface walls inside other parts; one antenna floats above the body, so the true shape has 2 pieces). The same sweep of 42 runs (`sweep.py`) was run twice, measured against the true shape, the union of the parts:
+- with `--count-pieces none`, the default (2026-12-22, page `data/cubefit_sweep/rover/rover_sweep.html`). 41 runs finished; rays + warp with normals at 64³ was stopped by hand, too slow for its time limit;
+- with `--count-pieces all`, the default before (2026-12-17, page `data/cubefit_sweep/rover_count_all/rover_sweep.html`).
+
+RMS both ways, no normals, `all` → `none` (surface pieces with `none`):
 
 | inside test | model | 16³ | 32³ | 64³ (16 → 64) |
 |---|---|---|---|---|
-| flood (the default) | scalar | 2.5e-2 | 7.8e-3 | 2.1e-2 |
-| flood | warp | 9.4e-3 | 3.9e-3 (16 min) | 6.6e-3 (57 min) |
-| winding, the file's orientation | scalar | 2.6e-2 | 8.1e-3 | 1.9e-2 |
-| winding, the file's orientation | warp | 1.9e-2 | 4.7e-3 | 2.7e-3 (58 min) |
-| rays, walls kept | scalar | 6.8e-2 | 5.9e-2 | 6.6e-2 |
-| rays, walls kept | warp | 6.7e-2 | 5.8e-2 | 6.4e-2 |
+| flood (the default) | scalar | 2.5e-2 → 2.7e-2 (4) | 7.8e-3 → 7.8e-3 (8) | 2.1e-2 → 3.6e-3 (27), 12 min |
+| flood | warp | 9.4e-3 → 1.1e-2 (6) | 3.9e-3 → 3.7e-3 (9) | 6.6e-3 → 2.9e-3 (20), 45 min |
+| winding, the file's orientation | scalar | 2.6e-2 → 2.7e-2 (3) | 8.1e-3 → 7.9e-3 (6) | 1.9e-2 → 3.2e-3 (16), 18 min |
+| winding, the file's orientation | warp | 1.9e-2 → 1.0e-2 (8) | 4.7e-3 → 4.6e-3 (5) | 2.70e-3 → **2.65e-3** (8), 38 min |
+| rays, walls kept | scalar | 6.8e-2 → 6.9e-2 (4) | 5.9e-2 → 5.9e-2 (4) | 6.6e-2 → 5.7e-2 (43) |
+| rays, walls kept | warp | 6.7e-2 → 6.6e-2 (6) | 5.8e-2 → 5.7e-2 (6) | 6.4e-2 → 5.7e-2 (31) |
+
+- **`none` against `all`**, over the 41 runs finished in both:
+  - 64³: all 11 better, by 2-83 % (geometric mean 44 %), so without normals 64³ is now better than 32³ with flood and winding (1.3-2.4 times); with rays it is about the same. With `all` it was mostly worse: the Sampson stage was rejected for pieces on the input.
+  - 32³: 9 of 15 better, by up to 43 %, the other 6 the same.
+  - 16³: mixed. 5 of 15 better, by up to 55 %; 7 worse, by 1-6 % and once 17 % (flood, warp). A stage kept for its lower RMS can lead the next one to a worse end.
+  - The price is more pieces, most with normals at 64³: 13-89.
 
 - **The inside test matters most.**
-  - Rays are 7-15 times worse: up to a third of their surface is extra (walls inside the parts), and 5-8 % of the volume is on the wrong side.
+  - Rays are 7-21 times worse at 32³ and 64³: up to a third of their surface is extra (walls inside the parts).
   - The thin flood matches the winding test with the file's orientation, without trusting the file.
-- **Estimated normals** made things 1.6-2.3 times worse at 32³, with 21-29 pieces.
-- **Warp** is about twice as good as scalar.
-- **With the default rule 64³ was worse than 32³:** the Sampson stage was rejected for pieces on the input.
-- **With `--keep-pieces off-input` (flood, 64³):** scalar 3.8e-3 (default rule 2.1e-2), the floating antenna separate; warp 3.0e-3 (default 6.6e-3), with 19 specks.
-- **Other methods** (flood, scalar, 32³): logistic 8.4e-3 with 72 pieces; ES 2.8e-2 and GRPO 2.9e-2.
-- **Times:** 16³ 2-7 min, 32³ 8-31 min, 64³ 11-76 min, with 4-7 fits sharing the 10 cores.
+- **Estimated normals** make things worse (flood and winding, `none`): 1.2-1.5 times at 32³; at 64³ 1.4 times with warp, 5 times with scalar.
+- **Warp** is about twice as good as scalar at 16³ and 32³, 1.2 times at 64³, for 1.5-4 times the time.
+- **With the earlier rule `off-input` (flood, 64³):** scalar 3.8e-3 (`all`: 2.1e-2), the floating antenna separate; warp 3.0e-3 (`all`: 6.6e-3), with 19 specks.
+- **Other methods** (flood, scalar, 32³): logistic 8.4e-3 with 72 pieces, ES 2.8e-2, both the same with either rule; GRPO 2.7e-2 (`all`: 2.9e-2).
+- **Times:** 16³ 2-7 min, 32³ 5-26 min, 64³ 12-131 min (with normals the slowest), with up to 5 fits sharing the 10 cores.
 
 ## Parameter sweeps
 
@@ -328,6 +345,8 @@ python cubefit/sweep_page.py data/cubefit_sweep/rover        # -> data/cubefit_s
 - **Axes:** `--axis name=v1,v2,...`, repeated. Known names:
   - `inside` (`rays`, `flood`, `winding`, and `winding-file` for `--inside winding --winding-orientation file`);
   - `drop`, `normals` and `hier` (`on`/`off`);
+  - `count` (`none`, `large`, `all`: `--count-pieces`; not given, `sweep.py` adds the default and names it; the page shows runs of the earlier rule as "off the input"); on the page, runs made without this axis show as `all`, the default they ran with;
+  - `offset` (`0`, `0.5`: `--grid-offset`); runs without it show as `0`;
   - `model`, `res`, `method`;
   - any other option of `fit.py`, for example `iters=300,600`.
 - **Running:** smallest grids first; `--workers` runs at a time (default 4) with `--threads` CPU threads each (default 2).
@@ -349,7 +368,7 @@ python cubefit/sweep_page.py data/cubefit_sweep/rover        # -> data/cubefit_s
 
 ## Tests
 
-`.venv/bin/python -m pytest cubefit/tests -q`: 26 tests, about 5 minutes (the flood test of each soup adds about 15 s). They cover:
+`.venv/bin/python -m pytest cubefit/tests -q`: 28 tests, about 5 minutes (the flood test of each soup adds about 15 s). They cover:
 - reading OBJ files;
 - several files as one shape;
 - normal orientation on a flipped soup;
@@ -365,7 +384,8 @@ python cubefit/sweep_page.py data/cubefit_sweep/rover        # -> data/cubefit_s
 - two files giving two pieces;
 - overlapping files (the dumbbell) without internal walls;
 - removing a bubble away from the input, and a speck (under a cell) with `--speck-cells`;
-- the keep rule with `--keep-pieces off-input`: a piece on the input counts 0, a bubble off it 1; with `all` (the default), every piece counts;
+- `--count-pieces`: of a sphere, a ball 3 cells across and a speck, `all` counts 3, `large` 2, `none` 0; with `none` a stage that lowers the RMS and adds a piece is kept, one that raises the RMS is not;
+- the offset grid lies inside the unshifted one, its vertices at the cells' centres;
 - trimming;
 - a cloud with normals;
 - logistic;

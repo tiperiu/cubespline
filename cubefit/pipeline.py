@@ -55,6 +55,8 @@ class FitOptions:
     res: int = 32                       # cells on the longest side of the finest grid
     model: str = "scalar"               # scalar | warp
     margin: float = 1.0                 # empty cells around the input, in cells of the first level
+    grid_offset: float = 0.0            # shift the grid by this many finest cells along x, y and z (0.5: its vertices
+                                        # at the cells' centres); it then has one cell fewer and lies inside
     # the method
     method: str = "chamfer"             # chamfer | logistic | es | grpo
     normals: bool = False               # use estimated normals (the code/grid_normals variant)
@@ -89,10 +91,11 @@ class FitOptions:
     shell_points: int | None = None     # labelled points 0.25-1.5 cells off the input (None: as fit points, >= 6000)
     disp_penalty: float = 1e-3          # warp: lambda mean(D^2), D in cells
     bubble_cells: float = 1.0           # remove surface pieces farther than this from the input (0: off)
-    keep_pieces: str = "all"            # the pieces the keep rule counts: all (as code/grid) | off-input (only
-                                        # those whose median distance to the input is >= ON_INPUT cells)
+    count_pieces: str = "none"          # the pieces the keep rule counts: none (the fit alone decides: a stage is
+                                        # kept if the RMS of the whole surface is lower) | large (only those at
+                                        # least LARGE cells across) | all (as code/grid)
     speck_cells: float | None = None    # remove surface pieces smaller than this across (cells; 0: off;
-                                        # None: 1 with keep_pieces off-input, else 0)
+                                        # None: LARGE with count_pieces large, else 0)
     # stage 3: chamfer refinement
     iters: int = 300                    # Adam steps at the finest level
     level_iters: int = 150              # Adam steps at the coarser levels (hierarchical)
@@ -131,6 +134,8 @@ class FitOptions:
         o = FitOptions(**{f.name: getattr(self, f.name) for f in fields(self)})
         if o.res not in RESOLUTIONS:
             raise ValueError(f"resolution {o.res}: use one of {RESOLUTIONS}")
+        if not 0 <= o.grid_offset < 1:
+            raise ValueError(f"grid offset {o.grid_offset}: in cells, from 0 up to (not including) 1")
         if o.model not in ("scalar", "warp"):
             raise ValueError(f"model '{o.model}': scalar or warp")
         if o.method not in METHODS:
@@ -143,10 +148,10 @@ class FitOptions:
                 raise ValueError(f"start resolution {o.start_res}: use one of {RESOLUTIONS}")
         if o.fit_depth is None:
             o.fit_depth = 2 if o.res <= 32 else 1
-        if o.keep_pieces not in ("off-input", "all"):
-            raise ValueError(f"keep_pieces '{o.keep_pieces}': off-input or all")
+        if o.count_pieces not in COUNT_PIECES:
+            raise ValueError(f"count_pieces '{o.count_pieces}': use one of {COUNT_PIECES}")
         if o.speck_cells is None:
-            o.speck_cells = 1.0 if o.keep_pieces == "off-input" else 0.0
+            o.speck_cells = LARGE if o.count_pieces == "large" else 0.0
         if o.mesh_depth is None:
             o.mesh_depth = 2 if o.res <= 32 else 1
         if o.method in ("es", "grpo"):
@@ -201,7 +206,11 @@ class Progress:
 def make_grid(lo, hi, opts: FitOptions) -> Grid:
     """The finest grid. The domain is the input's bounding box plus `margin` cells of the
     first level on every side; the longest side has opts.res cells; the other sides are
-    rounded up to whole cells of the first level, so every level is the same domain."""
+    rounded up to whole cells of the first level, so every level is the same domain.
+    grid_offset: the same grid shifted by that many finest cells along x, y and z, with one
+    cell fewer per axis, so it lies inside the unshifted grid (0.5: the vertices at the
+    unshifted cells' centres). With levels it is one first-level cell fewer, so the levels
+    still nest exactly; the room above the shape is then grid_offset finest cells."""
     levels = opts.levels()
     lo, hi = np.asarray(lo, float), np.asarray(hi, float)
     ext = hi - lo
@@ -213,7 +222,10 @@ def make_grid(lo, hi, opts: FitOptions) -> Grid:
     d0[np.argmax(ext)] = r0
     f = 2 ** (len(levels) - 1)
     centre = (lo + hi) / 2
-    return Grid(tuple(centre - h0 * d0 / 2), h0 / f, tuple(int(d) * f for d in d0))
+    g_lo = centre - h0 * d0 / 2
+    if opts.grid_offset:
+        g_lo, d0 = g_lo + opts.grid_offset * h0 / f, d0 - 1
+    return Grid(tuple(g_lo), h0 / f, tuple(int(d) * f for d in d0))
 
 
 def coarsen(grid: Grid, k: int) -> Grid:
@@ -300,7 +312,8 @@ def _cfg(GO, opts: FitOptions, model: GridModel, iters: int):
     return GO.GridFitConfig(**{k: v for k, v in vals.items() if k in keys})
 
 
-ON_INPUT = 0.5      # cells: a piece whose triangles are a median of less than this from the input is on it
+LARGE = 1.0         # cells: a piece at least this far across is large, a smaller one a speck
+COUNT_PIECES = ("none", "large", "all")        # FitOptions.count_pieces
 
 
 def surface_pieces(model: GridModel, p: torch.Tensor, target, depth: int):
@@ -330,23 +343,23 @@ def surface_pieces(model: GridModel, p: torch.Tensor, target, depth: int):
 
 
 def _check(GO, model, p, target, opts):
-    """(RMS, pieces the keep rule counts, all pieces). keep_pieces "all" (the default): every
-    piece counts, as in code/grid. "off-input" (an option): only the pieces off the input (median distance
-    >= ON_INPUT cells) count: a separate part of the input, a thin part that broke off, or a
-    speck on a wall is not what the count guards against (a bubble where there is no input),
-    and on the rover at 64^3 counting them threw away the best result of the fit (RMS 3.8e-3
-    against the true shape, the kept fit 2.1e-2). But a pocket of empty space inside the solid
-    near the input counts 0 too (two overlapping boxes: 72 triangles 0.46 cells off the input),
-    so "all" stayed the default (Tiberiu, 2026-12-17)."""
+    """(RMS, pieces the keep rule counts, all pieces). count_pieces "none" (the default, Tiberiu,
+    2026-12-22): no piece counts, the RMS of the whole surface alone decides. "large": only the
+    pieces at least LARGE cells across, wherever they are, so a speck cannot reject a stage.
+    "all" (the default until 2026-12-22): every piece, as in code/grid; one extra piece anywhere
+    rejects a stage, which on the rover at 64^3 threw away much better fits. What "none" gives
+    up: a small wrong piece hardly changes the RMS (two overlapping boxes: a pocket 0.8 cells
+    across inside the solid stays)."""
     rms, total = GO.quick_check(model, p, target, opts.fit_depth)
-    if opts.keep_pieces == "all" or not total:
+    if opts.count_pieces == "all" or not total:
         return rms, total, total
-    pcs = surface_pieces(model, p, target, opts.fit_depth)
-    return rms, int((pcs[2] >= ON_INPUT).sum()), total
+    if opts.count_pieces == "none":
+        return rms, 0, total
+    return rms, int((surface_pieces(model, p, target, opts.fit_depth)[3] >= LARGE).sum()), total
 
 
 def _pieces_text(s, opts) -> str:
-    return f"{s[2]} pieces" + ("" if opts.keep_pieces == "all" else f" ({s[1]} off the input)")
+    return f"{s[2]} pieces" + {"all": "", "none": " (not counted)", "large": f" ({s[1]} large)"}[opts.count_pieces]
 
 
 def stage_closed_form(GO, opts, model, target, shell, pr: Progress):
@@ -423,6 +436,20 @@ def remove_pieces(model: GridModel, p: torch.Tensor, target, depth: int, far: fl
     return p
 
 
+def _without_bubbles(GO, opts, model, target, p, s, before, pr: Progress):
+    """After a Sampson step that added pieces to the `before` ones: the field without the
+    bubbles (and specks), and its check. When the fit alone decides (count_pieces "none"),
+    only if that does not raise the RMS."""
+    if s[2] <= before[2] or not (opts.bubble_cells or opts.speck_cells):
+        return p, s
+    q = remove_pieces(model, p, target, opts.fit_depth, opts.bubble_cells, opts.speck_cells, pr)
+    sq = _check(GO, model, q, target, opts)
+    if opts.count_pieces == "none" and sq[0] > s[0]:
+        pr.log(f"   (put back: RMS {sq[0]:.4e} without them)")
+        return p, s
+    return q, sq
+
+
 def stage_sampson(GO, opts, model, target, p, s, shell, pr: Progress):
     """Scalar Sampson, then (warp) values and displacements together; each kept only if it
     improves. As in the methods' own fit(): without normals the scalar step has the sign
@@ -440,10 +467,7 @@ def stage_sampson(GO, opts, model, target, p, s, shell, pr: Progress):
                             shell_weight=opts.shell_weight, tight=True)
     _, D = model.split(p)
     p2 = model.join(G2, D)
-    s2 = _check(GO, model, p2, target, opts)
-    if s2[2] > s[2] and (opts.bubble_cells or opts.speck_cells):
-        p2 = remove_pieces(model, p2, target, opts.fit_depth, opts.bubble_cells, opts.speck_cells, pr)
-        s2 = _check(GO, model, p2, target, opts)
+    p2, s2 = _without_bubbles(GO, opts, model, target, p2, _check(GO, model, p2, target, opts), s, pr)
     pr.log(f"   RMS {s2[0]:.4e}, {_pieces_text(s2, opts)}" + ("" if GO.improves(s2, s) else "   (not kept)"))
     if GO.improves(s2, s):
         p, s = p2, s2
@@ -451,10 +475,7 @@ def stage_sampson(GO, opts, model, target, p, s, shell, pr: Progress):
         pr.at("2. Sampson fit, values and displacements")
         p3 = GO.fit_sampson(model, target, p, opts.sampson_iters, opts.disp_penalty, n_points=n, shell=shell,
                             shell_weight=opts.shell_weight, tight=True)
-        s3 = _check(GO, model, p3, target, opts)
-        if s3[2] > s[2] and (opts.bubble_cells or opts.speck_cells):
-            p3 = remove_pieces(model, p3, target, opts.fit_depth, opts.bubble_cells, opts.speck_cells, pr)
-            s3 = _check(GO, model, p3, target, opts)
+        p3, s3 = _without_bubbles(GO, opts, model, target, p3, _check(GO, model, p3, target, opts), s, pr)
         pr.log(f"   RMS {s3[0]:.4e}, {_pieces_text(s3, opts)}" + ("" if GO.improves(s3, s) else "   (not kept)"))
         if GO.improves(s3, s):
             p, s = p3, s3
@@ -465,13 +486,13 @@ def stage_chamfer(GO, opts, model, target, p, iters, pr: Progress):
     if not iters:
         return p
     pr.at(f"3. chamfer refinement, {iters} Adam steps")
-    check = None if opts.keep_pieces == "all" else (lambda q: _check(GO, model, q, target, opts))
+    check = None if opts.count_pieces == "all" else (lambda q: _check(GO, model, q, target, opts))
     p, hist = GO.chamfer_refine(model, target, p, _cfg(GO, opts, model, iters), log_every=50 if pr.echo else 0,
                                 check=check)
     s = _check(GO, model, p, target, opts)
-    if opts.keep_pieces == "off-input" and s[2] > 1 and (opts.speck_cells or opts.bubble_cells):
-        # the chamfer steps may keep specks on the input (they no longer count): remove them as
-        # after stage 2; kept if no piece off the input is added and the RMS rises by under 1 %
+    if opts.count_pieces == "large" and s[2] > 1 and (opts.speck_cells or opts.bubble_cells):
+        # the chamfer steps may keep specks (they do not count): remove them as after stage 2;
+        # kept if no large piece is added and the RMS rises by under 1 %
         p2 = remove_pieces(model, p, target, opts.fit_depth, opts.bubble_cells, opts.speck_cells, pr)
         if p2 is not p:
             s2 = _check(GO, model, p2, target, opts)

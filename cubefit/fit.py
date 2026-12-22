@@ -34,6 +34,8 @@ HELP = {
     "res": "cells on the longest side (8, 16, 32, 64, 128)",
     "model": "scalar | warp",
     "margin": "empty cells around the input (cells of the first level)",
+    "grid_offset": "shift the grid by this many finest cells along x, y, z (0.5: vertices at the cells' centres); "
+                   "it then has one cell fewer per axis and lies inside the unshifted grid",
     "method": "chamfer | logistic | es | grpo",
     "normals": "use normals (estimated from the triangles or by PCA, oriented by the inside test)",
     "normal_labels": "with normals: point labels from the inside test (inside) or the tangent planes (tangent)",
@@ -61,8 +63,8 @@ HELP = {
     "shell_points": "labelled points 0.25-1.5 cells off the input (default: as many as fit points)",
     "disp_penalty": "warp: lambda mean(D^2)",
     "bubble_cells": "after stage 2: remove surface pieces whose median distance to the input is above this (cells; 0 off)",
-    "speck_cells": "after stages 2 and 3: remove surface pieces smaller than this across (cells; 0 off; default 1 with --keep-pieces off-input, else 0)",
-    "keep_pieces": "the pieces the keep rule counts: all (every piece, as code/grid) or off-input (only pieces a median of half a cell or more off the input)",
+    "speck_cells": "after stages 2 and 3: remove surface pieces smaller than this across (cells; 0 off; default 1 with --count-pieces large, else 0)",
+    "count_pieces": "a stage is kept only if it lowers the RMS and does not add pieces; the pieces counted: none (only the RMS of the whole surface decides), large (at least a cell across) or all (as code/grid)",
     "iters": "stage 3: Adam steps at the finest level",
     "level_iters": "stage 3: Adam steps at coarser levels",
     "lr": "stage 3: learning rate", "lr_final": "stage 3: final learning rate (cosine)",
@@ -80,7 +82,7 @@ HELP = {
 
 
 CHOICES = {"res": list(PL.RESOLUTIONS), "model": ["scalar", "warp"], "method": list(PL.METHODS),
-           "keep_pieces": ["off-input", "all"],
+           "count_pieces": list(PL.COUNT_PIECES),
            "inside": ["auto", "rays", "flood", "winding"], "as_kind": ["auto", "soup", "points"],
            "normal_labels": ["inside", "tangent"], "winding_orientation": ["estimated", "file"]}
 

@@ -184,6 +184,22 @@ def test_command_line_has_every_option():
                                                                                      "points", 1.5)
 
 
+def test_offset_grid_lies_inside_with_its_vertices_at_the_cells_centres():
+    lo, hi = np.array([-1.0, -0.4, -0.7]), np.array([1.0, 0.6, 0.3])
+    for res, hier in ((16, False), (64, True)):
+        g1 = PL.make_grid(lo, hi, PL.FitOptions(res=res, hierarchical=hier).resolved())
+        o2 = PL.FitOptions(res=res, hierarchical=hier, grid_offset=0.5).resolved()
+        g2 = PL.make_grid(lo, hi, o2)
+        f = 2 ** (len(o2.levels()) - 1)
+        assert g2.h == g1.h and np.allclose(np.subtract(g2.lo, g1.lo), g1.h / 2)
+        assert tuple(np.subtract(g1.dims, g2.dims)) == (f, f, f)
+        top1, top2 = np.add(g1.lo, g1.h * np.array(g1.dims)), np.add(g2.lo, g2.h * np.array(g2.dims))
+        assert (top2 < top1).all() and (np.array(g2.lo) < lo).all() and (top2 > hi).all()
+        for k in range(len(o2.levels())):                                  # the levels nest
+            c = PL.coarsen(g2, k)
+            assert np.allclose(c.lo, g2.lo) and np.allclose(np.array(c.dims) * c.h, np.array(g2.dims) * g2.h)
+
+
 def _overlapping_boxes(tmp_path):
     """One OBJ file, two closed boxes that overlap (as the rover's parts): box B pokes
     through box A, so B's walls for |x| < 0.3 and A's wall x = 0.3 for |y|, |z| < 0.3 are
@@ -220,7 +236,8 @@ def test_auto_inside_leaves_a_leaking_flood():
 
 
 def test_fit_of_overlapping_parts_drops_the_walls_inside_without_normals(tmp_path):
-    res = PL.fit([_overlapping_boxes(tmp_path)], quick(res=16), None, pr=PL.Progress(**QUIET))
+    # large: with the default none, a pocket 0.8 cells across stays inside the solid
+    res = PL.fit([_overlapping_boxes(tmp_path)], quick(res=16, count_pieces="large"), None, pr=PL.Progress(**QUIET))
     o, rep = res.field.meta["options"], res.report
     assert o["inside"] == "flood" and o["drop_internal"]
     assert rep["oriented_fraction"] is None                               # no normals were estimated
@@ -266,24 +283,42 @@ def test_a_bubble_away_from_the_input_is_removed():
     assert GO.quick_check(m, G3, target, 2)[1] == 1
 
 
-def test_the_keep_rule_counts_only_pieces_off_the_input():
-    """keep_pieces off-input: the sphere on the input counts 0, a bubble 1+ cells off it counts 1;
-    with "all" (the default) every piece counts, as in code/grid."""
+def test_count_pieces_all_large_none():
+    """A sphere and two more pieces next to it, a speck and a ball 3 cells across: "all"
+    counts 3, "large" 2 and "none" (the default) 0; the total is always 3."""
     from dataclasses import replace
     from grid import grid_optimize as GO
     sh = S.load_shape([DATA / "sphere_soup.obj"])
-    o = PL.FitOptions(res=16, keep_pieces="off-input").resolved()
+    o = PL.FitOptions(res=16).resolved()
     grid = PL.make_grid(sh.lo, sh.hi, o)
     samples = S.surface_points(sh, 30000, 8000)
     io = IN.build_inside(sh, samples.cloud, grid, "rays", log=lambda m: None)
     target = PL.make_target(o, samples, io, grid, "sphere", sh)
     m = GridModel(grid, "scalar")
     X = torch.as_tensor(grid.vertex_positions(), dtype=DT)
-    G = (X.norm(dim=1) - 1) / grid.h
-    assert PL._check(GO, m, G, target, o)[1:] == (0, 1)
-    G[(X - torch.tensor([1.25, 1.25, 1.25], dtype=DT)).norm(dim=1).argmin()] = -0.5
-    assert PL._check(GO, m, G, target, o)[1:] == (1, 2)
-    assert PL._check(GO, m, G, target, replace(o, keep_pieces="all"))[1:] == (2, 2)
+    at = lambda *c: (X - torch.tensor(c, dtype=DT)).norm(dim=1)                       # noqa: E731
+    G = torch.minimum((at(-0.3, -0.3, -0.3) - 0.6) / grid.h, at(0.75, 0.75, 0.75) / grid.h - 1.5)
+    G[at(0.9, -0.9, -0.9).argmin()] = -0.5
+    for rule, n in (("all", 3), ("large", 2), ("none", 0)):
+        assert PL._check(GO, m, G, target, replace(o, count_pieces=rule))[1:] == (n, 3)
+
+
+def test_count_pieces_none_lets_the_fit_alone_decide():
+    """A Sampson step that lowers the RMS but adds a piece: rejected with "all", kept with
+    "none"; one that raises the RMS is rejected with both."""
+    from types import SimpleNamespace
+    from grid import grid_optimize as GO
+    assert PL.FitOptions().count_pieces == "none"
+    m = GridModel(PL.make_grid(np.zeros(3), np.ones(3), PL.FitOptions(res=8).resolved()), "scalar")
+    old, new = m.join(torch.zeros(m.grid.num_vertices, dtype=DT)), m.join(torch.ones(m.grid.num_vertices, dtype=DT))
+    fake = SimpleNamespace(fit_sampson=lambda *a, **k: new, improves=GO.improves)
+    target = SimpleNamespace(points=torch.zeros(10, 3, dtype=DT))
+    for rule, rms, kept in (("all", 0.5, False), ("none", 0.5, True), ("all", 2.0, False), ("none", 2.0, False)):
+        o = PL.FitOptions(res=8, count_pieces=rule, bubble_cells=0.0).resolved()
+        fake.quick_check = lambda *a, r=rms: (r, 2)
+        start = (1.0, 1 if rule == "all" else 0, 1)
+        p, s = PL.stage_sampson(fake, o, m, target, old, start, None, PL.Progress(**QUIET))
+        assert (p is not old) == kept and (s[0] == rms) == kept
 
 
 def test_viewer_fit_runs_while_the_window_draws(tmp_path):

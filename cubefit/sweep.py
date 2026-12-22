@@ -9,6 +9,9 @@ Axes are name=value,value,... ; every combination is one run. Known names:
     drop     on | off                               (--drop-internal)
     normals  on | off
     hier     on | off                               (--hierarchical)
+    count    none | large | all                     (--count-pieces; not given: fit.py's default, written
+                                                     down. Runs made before 2026-12-22 without it used all)
+    offset   0 | 0.5 ...                            (--grid-offset, in cells; runs without it used 0)
     model, res, method                              (as fit.py)
     any other fit.py option, e.g. iters=300,600     (--iters 300)
 
@@ -45,7 +48,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 FIT = HERE / "fit.py"
 STAGE = re.compile(r"^\[\s*([\d.]+)s\] (.*)$")
-ORDER = ["inside", "drop", "normals", "model", "res", "hier", "method"]
+ORDER = ["inside", "drop", "normals", "model", "res", "offset", "hier", "method", "count"]
 
 
 def fit_args(config: dict) -> list:
@@ -54,6 +57,10 @@ def fit_args(config: dict) -> list:
     for k, v in config.items():
         if k == "inside":
             a += ["--inside", "winding", "--winding-orientation", "file"] if v == "winding-file" else ["--inside", v]
+        elif k == "count":
+            a += ["--count-pieces", v]
+        elif k == "offset":
+            a += ["--grid-offset", v]
         elif k in ("drop", "normals", "hier"):
             flag = {"drop": "drop-internal", "normals": "normals", "hier": "hierarchical"}[k]
             a += [f"--{flag}" if v == "on" else f"--no-{flag}"]
@@ -153,6 +160,10 @@ def main():
     for spec in a.axis:
         k, _, vals = spec.partition("=")
         axes[k.strip()] = [v.strip() for v in vals.split(",") if v.strip()]
+    if "count" not in axes:                                   # its default changed once: always name it
+        sys.path.insert(0, str(REPO))
+        from cubefit.pipeline import FitOptions
+        axes["count"] = [FitOptions().count_pieces]
     keys = sorted(axes, key=lambda k: (ORDER.index(k) if k in ORDER else len(ORDER), k))
     configs = [dict(zip(keys, vals)) for vals in itertools.product(*(axes[k] for k in keys))]
     res_of = lambda c: int(c.get("res", 32))                                   # noqa: E731

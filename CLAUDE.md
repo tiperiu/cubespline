@@ -33,7 +33,7 @@ read the relevant section before changing a part of the code.
   Each script puts `code/` on `sys.path` itself; modules import as packages
   (`from core.cube import Cube`, `from grid.grid import Grid`).
 - Tests: `python -m pytest code/tests -q` (115 tests, about 1 min); `python -m pytest cubefit/tests -q` (cubefit,
-  26 tests, about 5 min);
+  28 tests, about 5 min);
   `python code/tests/test_grid.py` for the grid only (about 30 s).
 - Python: use `.venv/bin/python` (or activate `.venv`); the `python` on PATH is miniconda
   without torch.
@@ -117,11 +117,14 @@ read the relevant section before changing a part of the code.
   walls inside overlapping parts are the points with no outside within reach (no normals); if the fill
   leaks (holes), `auto` falls back to winding (several files) or rays. On the rover (83 overlapping closed
   parts in one file) rays were 21 % wrong near the surface, the thin flood 2 %. Keep rule in cubefit
-  (Tiberiu, 2026-12-16, "try it"): `--keep-pieces off-input` counts only pieces a median of >= 0.5 cells
-  off the input (also inside the chamfer steps, through `chamfer_refine(check=...)`, added to both grid
-  packages) and removes specks under a cell (`--speck-cells`); an option only: made the default on 2026-12-17,
-  then back to `all` the same day (Tiberiu: "keep the old rule") because it kept a pocket of empty space inside
-  the solid near the input (two overlapping boxes, test). On the
+  (Tiberiu, 2026-12-22): `--count-pieces none | large | all`, the pieces counted when a stage must not add any;
+  the decision is for the whole grid. `none` is the default (Tiberiu, 2026-12-22): the RMS alone decides; `large`
+  counts pieces a cell or more across (and removes specks, `--speck-cells`); `all` was the default before.
+  `sweep.py` always names the value. The rover sweep was run with both: `data/cubefit_sweep/rover` (`none`, 2026-12-22) and
+  `rover_count_all` (`all`, the backup: do not write to it). `none` is better in all 11 fits at 64^3 (up to 83 %), better or the same
+  at 32^3, mixed at 16^3; best fit winding-file, warp, 64^3: 2.65e-3 (`all` 2.70e-3). `none` keeps small wrong pieces (two overlapping
+  boxes: a pocket 0.8 cells across). They replaced `--keep-pieces off-input` (pieces a median of >= 0.5 cells off
+  the input); the sweep page shows its runs as "off the input (earlier rule)". On the
   rover at 64^3 the old rule rejected a Sampson stage of 3.8e-3 (27 pieces: the floating antenna, a broken
   thin rod, specks where parts meet; no bubble) and kept 2.1e-2.
 - GRPO: the importance ratio is capped at 3 (`GRPOPolicy.DUAL_CLIP`, dual-clip PPO).

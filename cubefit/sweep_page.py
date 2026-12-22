@@ -329,6 +329,17 @@ def measure(task):
 # ============================================================================
 # the page
 # ============================================================================
+def _renamed(d: dict) -> dict:
+    """Runs made before 2026-12-22 have the axis "keep" (--keep-pieces), now "count"
+    (--count-pieces). Their files stay as they are; their value off-input is the earlier rule
+    (only pieces a median of half a cell or more off the input)."""
+    out = {k: v for k, v in d.items() if k != "keep"}
+    if "keep" in d:
+        old, new = d["keep"], d.get("count")
+        out["count"] = list(dict.fromkeys((new or []) + old)) if isinstance(old, list) else old
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sweep", help="the sweep folder (sweep.py --out)")
@@ -359,6 +370,7 @@ def main():
     runs, blobs = [], {}
     for mp in sorted((sw / "measured").glob("*.json")):
         r = json.loads(mp.read_text())
+        r["config"] = _renamed(r["config"])
         if "mesh" in r:
             blobs[f"m{len(blobs)}"] = r.pop("mesh")
             r["mesh"] = f"m{len(blobs) - 1}"
@@ -370,7 +382,7 @@ def main():
                       "parts": len(ref.names), "families": fams, "exact": ref.exact, "diag": ref.diag,
                       "tau": TAU * ref.diag, "tau_share": TAU, "color_max": COLOR_MAX, **ref.meta,
                       "lo": ref.lo.tolist(), "hi": ref.hi.tolist()},
-            "axes": meta["axes"], "commands": meta.get("commands", []), "runs": runs,
+            "axes": _renamed(meta["axes"]), "commands": meta.get("commands", []), "runs": runs,
             "built": time.strftime("%Y-%m-%d %H:%M")}
     html = TEMPLATE.read_text()
     html = html.replace("/*DATA*/null", json.dumps(data, separators=(",", ":")))

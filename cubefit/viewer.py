@@ -53,11 +53,16 @@ INPUT_COLOR = (0.95, 0.55, 0.2)
 FIT_COLOR = (0.35, 0.6, 0.9)
 CELL_COLOR = (0.35, 0.35, 0.35)
 CUBE_COLOR = (0.9, 0.15, 0.15)
-MAIN = ("res", "model", "method", "normals", "hierarchical", "inside", "mesh_depth", "trim")
+MAIN = ("res", "model", "method", "normals", "hierarchical", "inside", "drop_internal", "mesh_depth", "trim")
 CHOICES = {"res": [str(r) for r in PL.RESOLUTIONS], "model": ["scalar", "warp"], "method": list(PL.METHODS),
            "inside": ["auto", "rays", "flood", "winding"], "as_kind": ["auto", "soup", "points"],
            "normal_labels": ["inside", "tangent"], "winding_orientation": ["estimated", "file"],
-           "hierarchical": ["auto (on from 64)", "on", "off"]}
+           "count_pieces": list(PL.COUNT_PIECES)}
+# options that are on, off or decided by the fit (None): a choice of three, not a checkbox, which
+# cannot show "auto" (an unchecked box read as "off" while the fit turned the option on)
+AUTO = {"hierarchical": ["auto (on from 64)", "on", "off"],
+        "drop_internal": ["auto (on for soups)", "on: drop walls", "off: keep walls"]}
+AUTO_VALUES = [None, True, False]
 
 
 # The folders the viewer works in. Run directly: the project (inputs from cubefit/data,
@@ -155,7 +160,6 @@ class App:
         self.results = result_choices(RESULTS_DIR)
         self.result_idx = 0
         self.opts = PL.FitOptions()
-        self.hier = 0
         self.shape, self.fld, self.mesh = None, None, None
         self.proc, self.queue, self.pr, self.error = None, None, None, ""
         self.status = ""
@@ -185,7 +189,6 @@ class App:
         if self.running():
             return
         o = PL.FitOptions(**{f.name: getattr(self.opts, f.name) for f in fields(PL.FitOptions)})
-        o.hierarchical = [None, True, False][self.hier]
         paths = expand(self.paths)
         if not paths:
             self.error = "fit: no input files (choose test data or type paths, then Fit)"
@@ -435,8 +438,12 @@ class App:
         hint = str(typing.get_type_hints(PL.FitOptions)[name])
         val = getattr(o, name)
         label = name.replace("_", " ")
-        if name == "hierarchical":
-            _, self.hier = psim.Combo(label, self.hier, CHOICES[name])
+        if name in AUTO or ("bool" in hint and "None" in hint):
+            items = AUTO.get(name, ["auto", "on", "off"])
+            cur = next(i for i, a in enumerate(AUTO_VALUES) if a is val)
+            ch, cur = psim.Combo(label, cur, items)
+            if ch:
+                setattr(o, name, AUTO_VALUES[cur])
             return
         if name in CHOICES:
             items = CHOICES[name]

@@ -51,7 +51,7 @@ code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
 #vmsg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--ink2); text-align: center; max-width: 70%; }
 #details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
 .status { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; padding: 2px 9px; border-radius: 99px; font-size: 12.5px; border: 1px solid currentColor; }
-.status.done { color: var(--good); } .status.timeout { color: var(--warn); } .status.error { color: var(--bad); } .status.none { color: var(--muted); }
+.status.done { color: var(--good); } .status.timeout, .status.stopped { color: var(--warn); } .status.error { color: var(--bad); } .status.none { color: var(--muted); }
 .hero { margin: 10px 0 12px; }
 .hero .v { font-size: 30px; font-weight: 650; letter-spacing: -.01em; }
 .hero .l { color: var(--ink2); font-size: 12.5px; }
@@ -79,8 +79,9 @@ code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
 #hm td { width: 64px; height: 30px; text-align: center; border-radius: 4px; cursor: pointer; font-variant-numeric: tabular-nums; border: 2px solid transparent; }
 #hm td.sel { border-color: var(--sel); }
 #hm td.none { background: transparent; color: var(--muted); cursor: default; border: 1px dashed var(--line); }
-#hm td.timeout, #hm td.error { background: repeating-linear-gradient(135deg, var(--panel), var(--panel) 4px, var(--line) 4px, var(--line) 6px); font-weight: 600; }
-#hm td.timeout { color: var(--warn); } #hm td.error { color: var(--bad); }
+#hm td.timeout, #hm td.stopped, #hm td.error { background: repeating-linear-gradient(135deg, var(--panel), var(--panel) 4px, var(--line) 4px, var(--line) 6px); font-weight: 600; }
+#hm td { white-space: nowrap; }
+#hm td.timeout, #hm td.stopped { color: var(--warn); } #hm td.error { color: var(--bad); }
 .hmhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .hmleg { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink2); }
 .hmleg .bar { width: 120px; height: 9px; border-radius: 3px; background: linear-gradient(90deg, var(--seq0), var(--seq1)); }
@@ -118,7 +119,7 @@ footer li { margin: 3px 0; }
     <div class="box">
       <div class="hmhead"><h2 style="margin:0">All runs</h2><div class="seg" id="metricSeg"></div><div class="hmleg" id="hmleg"></div></div>
       <div style="overflow-x:auto"><table id="hm"></table></div>
-      <div class="muted" style="font-size:12px;margin-top:6px">Click a cell to show that run. ⏱ stopped at the time limit, ✕ failed, dashed: not run.</div>
+      <div class="muted" style="font-size:12px;margin-top:6px">Click a cell to show that run. ⏱ stopped at the time limit, ■ stopped by hand, ✕ failed, dashed: not run.</div>
     </div>
   </div>
   <div class="box tablebox"><h2>Table</h2><table class="runs" id="runs"></table></div>
@@ -133,16 +134,21 @@ const DATA = /*DATA*/null;
 const $ = id => document.getElementById(id);
 const domReady = new Promise(r => document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", r) : r());
 const IN = DATA.input;
-const AXES = ["inside", "drop", "normals", "model", "res", "method"].filter(k => DATA.axes[k]);
-const AXIS_NAME = { inside: "inside test", drop: "walls inside", normals: "normals", model: "model", res: "grid", method: "method" };
+const AXES = ["inside", "drop", "normals", "model", "res", "offset", "method", "count"].filter(k => DATA.axes[k]);
+const AXIS_NAME = { inside: "inside test", drop: "walls inside", normals: "normals", model: "model", res: "grid", offset: "grid position", method: "method", count: "pieces counted" };
+// the value of a run made before its axis was swept: fit.py's default THEN (count: all until 2026-12-22, none since)
+const DEFAULT = { count: "all", offset: "0" };
+for (const [k, v] of Object.entries(DEFAULT)) if (DATA.axes[k] && !DATA.axes[k].includes(v)) DATA.axes[k].unshift(v);
 const VAL_NAME = {
   inside: { flood: "flood, thin shell", rays: "rays", winding: "winding", "winding-file": "winding, file orientation" },
   drop: { on: "dropped", off: "kept" }, normals: { on: "estimated", off: "none" },
+  count: { all: "all", large: "large (a cell or more across)", none: "none, fit only", "off-input": "off the input (earlier rule)" },
+  offset: { "0": "original (G1)", "0.5": "offset by half a cell (G2)" },
   res: Object.fromEntries((DATA.axes.res || []).map(r => [r, r + "³"])),
 };
 const vname = (k, v) => (VAL_NAME[k] && VAL_NAME[k][v]) || v;
 const RUNS = DATA.runs;
-for (const r of RUNS) for (const k of AXES) if (r.config[k] === undefined) r.config[k] = "-";
+for (const r of RUNS) for (const k of AXES) if (r.config[k] === undefined) r.config[k] = DEFAULT[k] ?? "-";
 const key = c => AXES.map(k => c[k]).join("|");
 const BY = new Map(RUNS.map(r => [key(r.config), r]));
 
@@ -151,8 +157,8 @@ const sci = v => v == null ? "–" : v.toExponential(2).replace("e-", "e-").repl
 const pct = v => v == null ? "–" : (v < 0.001 && v > 0 ? "<0.1 %" : (100 * v).toFixed(v < 0.1 ? 1 : 0) + " %");
 const cells = (v, h) => v == null || !h ? "" : (v / h).toFixed(3) + " cells";
 const dur = s => s == null ? "–" : s < 90 ? s.toFixed(0) + " s" : s < 5400 ? (s / 60).toFixed(1) + " min" : (s / 3600).toFixed(1) + " h";
-const statusIcon = { done: "✓", timeout: "⏱", error: "✕" };
-const statusText = r => !r ? "not run" : r.status === "done" ? "finished" : r.status === "timeout" ? `did not finish in ${dur(r.limit)}` : "failed";
+const statusIcon = { done: "✓", timeout: "⏱", stopped: "■", error: "✕" };
+const statusText = r => !r ? "not run" : r.status === "done" ? "finished" : r.status === "timeout" ? `did not finish in ${dur(r.limit)}` : r.status === "stopped" ? "stopped by hand" : "failed";
 
 /* ---------- state ---------- */
 const best = RUNS.filter(r => r.metrics && r.metrics.rms != null).sort((a, b) => a.metrics.rms - b.metrics.rms)[0];
@@ -161,6 +167,10 @@ const state = { sel: { ...(best || RUNS[0]).config }, metric: "rms", color: true
 /* ---------- header ---------- */
 function header() {
   $("title").textContent = `${IN.files.join(", ")}: parameter sweep`;
+  if (AXES.includes("count")) {               // pages of the same input differ in the rule: say which one
+    const c = [...new Set(RUNS.map(r => r.config.count))].map(v => vname("count", v)).join(" / ");
+    $("title").textContent += `, pieces counted: ${c}`; document.title = $("title").textContent;
+  }
   const ref = IN.exact
     ? `the exact shape, the union of its ${IN.parts} closed parts (${pct(IN.hidden_share)} of the input's surface is walls inside other parts, not surface)`
     : `all of its triangles (its parts are not all closed, so there is no exact inside)`;
@@ -288,7 +298,9 @@ function renderMetricSeg() {
 }
 function renderHeatmap() {
   const M = METRICS[state.metric];
-  const rowAxes = AXES.filter(k => ["inside", "drop", "method"].includes(k));
+  // every axis that is not a column is in the rows, or a cell would not find its run; one with a single value is not named
+  const rowAxes = AXES.filter(k => !["model", "normals", "res"].includes(k));
+  const named = rowAxes.map(k => ["inside", "drop", "method"].includes(k) || new Set(RUNS.map(r => r.config[k])).size > 1);
   const colAxes = AXES.filter(k => ["model", "normals"].includes(k));
   const resAx = AXES.includes("res") ? DATA.axes.res : ["-"];
   const uniq = axes => [...new Map(RUNS.map(r => [axes.map(k => r.config[k]).join("|"), axes.map(k => r.config[k])])).values()];
@@ -299,7 +311,7 @@ function renderHeatmap() {
   let html = `<tr><th></th>` + cols.map(c => `<th colspan="${resAx.length}">${c.map((v, i) => colAxes[i] === "normals" ? (v === "on" ? "normals" : "no normals") : vname(colAxes[i], v)).join(", ")}</th>`).join("") + `</tr>`;
   html += `<tr><th></th>` + cols.map(() => resAx.map(r => `<th>${vname("res", r)}</th>`).join("")).join("") + `</tr>`;
   for (const rw of rows) {
-    html += `<tr><th class="row">${rw.map((v, i) => rowAxes[i] === "drop" ? (v === "on" ? "walls dropped" : "walls kept") : vname(rowAxes[i], v)).join(" · ")}</th>`;
+    html += `<tr><th class="row">${rw.map((v, i) => !named[i] ? null : rowAxes[i] === "drop" ? (v === "on" ? "walls dropped" : "walls kept") : ["inside", "method"].includes(rowAxes[i]) ? vname(rowAxes[i], v) : `${AXIS_NAME[rowAxes[i]] || rowAxes[i]}: ${vname(rowAxes[i], v)}`).filter(s => s != null).join(" · ")}</th>`;
     for (const c of cols) for (const res of resAx) {
       const cfg = {}; rowAxes.forEach((k, i) => cfg[k] = rw[i]); colAxes.forEach((k, i) => cfg[k] = c[i]); if (AXES.includes("res")) cfg.res = res;
       const r = BY.get(key(cfg));
