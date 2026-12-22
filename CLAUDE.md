@@ -136,7 +136,7 @@ read the relevant section before changing a part of the code.
 - Commit only when asked, to `main`, and only code, README and examples: not `data/` or
   `docs/`. He pushes to GitHub (tiperiu/cubespline) himself.
 - On his Mac he uses MacPorts, not Homebrew.
-- `docs/cubespline_methods.docx` (not in git) still describes the removed 16-value cube.
+- `docs/cubespline_methods.docx` describes the current code (rewritten 2026-12-22). It stays out of git (Tiberiu).
 
 ## Open issues
 

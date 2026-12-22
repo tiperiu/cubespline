@@ -89,9 +89,9 @@ the fit files of the folder they are started from and of those folders, and
 cd cubespline
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest code/tests -q                         # all tests (55), about 1 min
+python -m pytest code/tests -q                         # all tests (115), about 1 min
 python code/tests/test_cubespline.py                   # or one file at a time
-python code/tests/test_grid.py                         # only the grid tests (24), about 30 s
+python code/tests/test_grid.py                         # only the grid tests (26), about 30 s
 ```
 
 ## Use
